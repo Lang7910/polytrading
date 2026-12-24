@@ -1,9 +1,11 @@
-import { LineStyle } from "lightweight-charts";
+import { LineStyle, type UTCTimestamp } from "lightweight-charts";
+import { COLORS } from "@/lib/constants";
 import { calcDfmaIndicator, type DfmaSignal } from "@/lib/dfma-indicator";
 import { calcBollingerBands, calcMACD, calcMovingAverage, calcRSI, type IndicatorPoint } from "@/lib/indicators";
+import { closedUp, type PricedRecord } from "@/lib/odds-history";
 import type { ChartIndicators, KlinePoint } from "@/lib/types";
 
-export type PaneGroup = "main" | "rsi" | "macd";
+export type PaneGroup = "main" | "rsi" | "macd" | "odds";
 
 export interface LineSpec {
   id: string;
@@ -17,6 +19,49 @@ export interface LineSpec {
   data: IndicatorPoint[];
   /** Changes with the parameters behind the data. */
   version: string;
+}
+
+/** Bars are drawn in full where the crowd was right, and faintly where it was not. */
+const LEANING = {
+  up: { right: COLORS.up, wrong: "rgba(76,141,255,0.3)" },
+  down: { right: COLORS.down, wrong: "rgba(255,93,93,0.3)" },
+};
+
+/**
+ * How far the odds of each window leaned before it opened, in cents above or below even.
+ *
+ * Longer windows follow New York time, so each is drawn on the candle that starts closest to it.
+ */
+export function buildOddsSpec(
+  records: PricedRecord[],
+  upcoming: Array<{ start: number; odds: number }>,
+  { first, interval }: { first: number; interval: number },
+  label: string,
+): LineSpec {
+  const bars = records.flatMap((record) => {
+    if (record.before === null) return [];
+    const isUp = closedUp(record);
+    const lean = record.before - 0.5;
+    const color = isUp === null ? COLORS.forecast : LEANING[lean > 0 ? "up" : "down"][lean > 0 === isUp ? "right" : "wrong"];
+    return [{ start: record.start, value: lean * 100, color }];
+  });
+  bars.push(...upcoming.map(({ start, odds }) => ({ start, value: (odds - 0.5) * 100, color: COLORS.forecast })));
+  const data = new Map(
+    bars.map(({ start, value, color }) => {
+      const time = Math.round(start / interval) * interval;
+      return [time, { time: time as UTCTimestamp, value, color }];
+    }),
+  );
+  return {
+    id: "odds",
+    group: "odds",
+    kind: "histogram",
+    label,
+    color: COLORS.forecast,
+    // A bar without a candle would stretch the time axis.
+    data: Array.from(data.values()).filter(({ time }) => time >= first).sort((a, b) => a.time - b.time),
+    version: `${first}:${records.length}:${records.filter((record) => closedUp(record) !== null).length}:${upcoming.map(({ odds }) => odds).join()}`,
+  };
 }
 
 export function buildLineSpecs(

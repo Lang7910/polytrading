@@ -1,13 +1,12 @@
 "use client";
 
 import { CandlestickChart } from "lucide-react";
-import { AuthControls } from "@/components/auth-controls";
 import { useI18n } from "@/components/i18n-provider";
 import { LanguageToggle } from "@/components/language-toggle";
 import { useTickers } from "@/hooks/use-tickers";
 import { ASSETS } from "@/lib/constants";
 import { changeTone, formatPrice, formatSignedPercent } from "@/lib/format";
-import type { Asset, ConnectionStatus } from "@/lib/types";
+import type { Asset, ConnectionStatus, PriceSource } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export interface FeedStatus {
@@ -23,14 +22,15 @@ const DOT: Record<ConnectionStatus, string> = {
 };
 
 interface HeaderProps {
+  source: PriceSource;
   asset: Asset;
   feeds: FeedStatus[];
   onAssetChange: (asset: Asset) => void;
 }
 
-export function Header({ asset, feeds, onAssetChange }: HeaderProps) {
+export function Header({ source, asset, feeds, onAssetChange }: HeaderProps) {
   const { t } = useI18n();
-  const tickers = useTickers();
+  const tickers = useTickers(source);
   return (
     <header className="flex shrink-0 flex-wrap items-center gap-x-5 border-b bg-panel px-3 lg:flex-nowrap lg:px-4">
       <h1 className="flex h-14 items-center gap-2 text-[15px] font-semibold text-bright">
@@ -81,7 +81,6 @@ export function Header({ asset, feeds, onAssetChange }: HeaderProps) {
           </span>
         ))}
         <LanguageToggle />
-        <AuthControls />
       </div>
     </header>
   );

@@ -11,6 +11,8 @@ export interface SessionBand {
   close: number;
   color: string;
   label: string;
+  /** Pre-market, after-hours and night trading: marked on the axis only. */
+  isExtended?: boolean;
 }
 
 /** Shades exchange trading hours behind the candles. */
@@ -47,11 +49,14 @@ export class SessionBandsPrimitive implements ISeriesPrimitive<Time> {
             const width = x(band.close) - left;
             if (left + width < 0 || left > mediaSize.width) continue;
             context.fillStyle = band.color;
-            context.globalAlpha = 0.055;
-            context.fillRect(left, 0, width, mediaSize.height);
-            context.globalAlpha = 0.7;
-            context.fillRect(left, mediaSize.height - 2, width, 2);
+            if (!band.isExtended) {
+              context.globalAlpha = 0.055;
+              context.fillRect(left, 0, width, mediaSize.height);
+            }
+            context.globalAlpha = band.isExtended ? 0.3 : 0.7;
+            context.fillRect(left, mediaSize.height - 2, width - (band.isExtended ? 1 : 0), 2);
             if (context.measureText(band.label).width + 8 <= width) {
+              context.globalAlpha = band.isExtended ? 0.55 : 0.7;
               context.fillText(band.label, left + 4, mediaSize.height - 4);
             }
           }

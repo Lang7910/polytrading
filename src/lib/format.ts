@@ -11,7 +11,7 @@ export function formatPrice(value: number, asset: Asset) {
 
 /** Implied prices and strikes: no more precision than the ladder supports. */
 export function formatLevel(value: number) {
-  const maximumFractionDigits = value >= 1000 ? 0 : value >= 100 ? 1 : value >= 1 ? 3 : 4;
+  const maximumFractionDigits = value >= 1000 ? 0 : value >= 100 ? 1 : value >= 10 ? 2 : value >= 1 ? 3 : 4;
   return value.toLocaleString("en-US", { maximumFractionDigits });
 }
 
@@ -66,6 +66,30 @@ const LOCALES: Record<Locale, string> = { zh: "zh-CN", en: "en-US" };
 
 export function toIntlLocale(locale: Locale) {
   return LOCALES[locale];
+}
+
+/** Option premium in dollars, with about as many digits as exchanges quote. */
+export function formatPremium(value: number | undefined) {
+  if (value === undefined) return "–";
+  const digits = value >= 1000 ? 0 : value >= 100 ? 1 : value >= 1 ? 2 : value >= 0.01 ? 4 : 5;
+  return value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+/** 0.597 as "59.7%". */
+export function formatVolatility(value: number) {
+  return `${(value * 100).toFixed(1)}%`;
+}
+
+/** Volatility points, signed: 0.021 as "+2.1". */
+export function formatVolPoints(value: number) {
+  const text = (value * 100).toFixed(1);
+  return Number(text) === 0 ? "0.0" : `${value > 0 ? "+" : ""}${text}`;
+}
+
+/** "22:30" in the viewer's own timezone. */
+export function formatClock(ms: number) {
+  const date = new Date(ms);
+  return [date.getHours(), date.getMinutes()].map((value) => String(value).padStart(2, "0")).join(":");
 }
 
 /** "12/25 01:00" in the viewer's own timezone. */

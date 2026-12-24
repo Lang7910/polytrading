@@ -1,6 +1,15 @@
 import { ASSETS, TIMEFRAMES } from "@/lib/constants";
+import { PRICE_SOURCES } from "@/lib/market-data";
 import { SESSION_KEYS, type MarketSessionVisibility } from "@/lib/market-sessions";
-import type { Asset, ChartIndicators, ForecastLayers, MAType, MovingAverageConfig, Timeframe } from "@/lib/types";
+import type {
+  Asset,
+  ChartIndicators,
+  ForecastLayers,
+  MAType,
+  MovingAverageConfig,
+  PriceSource,
+  Timeframe,
+} from "@/lib/types";
 
 const STORAGE_KEY = "polytrading.terminal-settings.v1";
 
@@ -11,6 +20,7 @@ export const MIN_PERIOD = 2;
 export const MAX_PERIOD = 200;
 
 export interface TerminalSettings {
+  source: PriceSource;
   asset: Asset;
   timeframe: Timeframe;
   indicators: ChartIndicators;
@@ -19,6 +29,7 @@ export interface TerminalSettings {
 }
 
 const DEFAULTS: TerminalSettings = {
+  source: "binance-spot",
   asset: "BTC",
   timeframe: "15m",
   indicators: {
@@ -33,7 +44,7 @@ const DEFAULTS: TerminalSettings = {
     volume: { enabled: true },
   },
   sessionVisibility: { nasdaq: true, london: false, tokyo: false, hongKong: false },
-  layers: { cone: true, profile: true },
+  layers: { cone: true, profile: true, odds: true },
 };
 
 type Unknown<T> = { [K in keyof T]?: unknown };
@@ -85,6 +96,7 @@ export function readSettings(): TerminalSettings {
   const indicators = asObject<ChartIndicators>(stored.indicators);
   const defaults = DEFAULTS.indicators;
   return {
+    source: oneOf(stored.source, PRICE_SOURCES, DEFAULTS.source),
     asset: oneOf(stored.asset, ASSETS, DEFAULTS.asset),
     timeframe: oneOf(stored.timeframe, TIMEFRAMES, DEFAULTS.timeframe),
     indicators: {
