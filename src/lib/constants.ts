@@ -1,24 +1,21 @@
-import type { Asset, SidebarFilter, Timeframe } from "@/lib/types";
+import type { Asset, Timeframe } from "@/lib/types";
 
 export const ASSETS: Asset[] = ["BTC", "ETH", "SOL", "XRP", "DOGE", "BNB"];
 
 export const TIMEFRAMES: Timeframe[] = ["1m", "5m", "15m", "1h", "4h", "1d"];
 
-export const SIDEBAR_FILTERS: { key: SidebarFilter; label: string }[] = [
-  { key: "all", label: "全部" },
-  { key: "5m", label: "5分钟" },
-  { key: "15m", label: "15分钟" },
-  { key: "1h", label: "1小时" },
-  { key: "4h", label: "4小时" },
-  { key: "1d", label: "每天" },
-  { key: "1w", label: "每周" },
-];
-
-export const BINANCE_INTERVAL_MAP: Record<Timeframe, string> = {
-  "1m": "1m",
-  "5m": "5m",
-  "15m": "15m",
-  "1h": "1h",
-  "4h": "4h",
-  "1d": "1d",
+export const TIMEFRAME_SECONDS: Record<Timeframe, number> = {
+  "1m": 60,
+  "5m": 300,
+  "15m": 900,
+  "1h": 3600,
+  "4h": 14400,
+  "1d": 86400,
 };
+
+/** Blue/red carries price direction, emerald carries market-implied probability. */
+export const COLORS = {
+  up: "#4c8dff",
+  down: "#ff5d5d",
+  forecast: "#34d399",
+} as const;

@@ -1,331 +1,209 @@
-import type { UTCTimestamp } from "lightweight-charts";
 import type { KlinePoint } from "@/lib/types";
 
 export type MarketSessionKey = "nasdaq" | "london" | "tokyo" | "hongKong";
 
-export interface MarketSessionVisibility {
-  nasdaq: boolean;
-  london: boolean;
-  tokyo: boolean;
-  hongKong: boolean;
+export type MarketSessionVisibility = Record<MarketSessionKey, boolean>;
+
+export const SESSION_KEYS: MarketSessionKey[] = ["nasdaq", "london", "tokyo", "hongKong"];
+
+type ClockTime = [hour: number, minute: number];
+
+interface CivilDate {
+  year: number;
+  /** 1-12 */
+  month: number;
+  day: number;
 }
 
-export interface MarketSessionMarker {
-  time: UTCTimestamp;
-  side: "above" | "below";
-  color: string;
-  text: string;
-}
-
-export interface MarketSessionMove {
-  session: MarketSessionKey;
-  sessionLabel: string;
-  dayKey: string;
+interface SessionDefinition {
   label: string;
-  openTime: UTCTimestamp;
-  closeTime: UTCTimestamp;
-  openPrice: number;
-  closePrice: number;
+  timezone: string;
+  open: ClockTime;
+  close: ClockTime;
+  color: string;
+  /** Exchange calendar. Without one, every weekday counts as a full trading day. */
+  calendar?: (date: CivilDate) => "closed" | ClockTime | null;
+}
+
+export const MARKET_SESSIONS: Record<MarketSessionKey, SessionDefinition> = {
+  nasdaq: {
+    label: "NASDAQ",
+    timezone: "America/New_York",
+    open: [9, 30],
+    close: [16, 0],
+    color: "#38bdf8",
+    calendar: usTradingDay,
+  },
+  london: { label: "London", timezone: "Europe/London", open: [8, 0], close: [16, 30], color: "#a78bfa" },
+  // Tokyo has closed at 15:30 since 2024-11-05.
+  tokyo: { label: "Tokyo", timezone: "Asia/Tokyo", open: [9, 0], close: [15, 30], color: "#f59e0b" },
+  hongKong: { label: "Hong Kong", timezone: "Asia/Hong_Kong", open: [9, 30], close: [16, 0], color: "#f472b6" },
+};
+
+export interface SessionWindow {
+  session: MarketSessionKey;
+  /** YYYY-MM-DD in the exchange's own timezone. */
+  dayKey: string;
+  /** Unix seconds. */
+  open: number;
+  close: number;
+}
+
+export interface SessionMove extends SessionWindow {
   changePct: number;
 }
 
-export interface MarketSessionStats {
-  session: MarketSessionKey | "mixed";
-  sessions: MarketSessionKey[];
-  label: string;
+export interface SessionStats {
+  session: MarketSessionKey;
   total: number;
   up: number;
-  down: number;
-  flat: number;
-  winRate: number;
   avgChangePct: number;
   medianChangePct: number;
   maxChangePct: number;
   minChangePct: number;
-  recent: MarketSessionMove[];
+  /** Newest first. */
+  moves: SessionMove[];
 }
 
-interface MarketSessionDefinition {
-  label: string;
-  timezone: string;
-  open: { hour: number; minute: number };
-  close: { hour: number; minute: number };
-  color: string;
+// --- US exchange calendar ---------------------------------------------------
+
+const DAY_MS = 86_400_000;
+
+function weekday({ year, month, day }: CivilDate) {
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
 }
 
-const MARKET_SESSIONS: Record<MarketSessionKey, MarketSessionDefinition> = {
-  nasdaq: {
-    label: "NASDAQ",
-    timezone: "America/New_York",
-    open: { hour: 9, minute: 30 },
-    close: { hour: 16, minute: 0 },
-    color: "#38bdf8",
-  },
-  london: {
-    label: "London",
-    timezone: "Europe/London",
-    open: { hour: 8, minute: 0 },
-    close: { hour: 16, minute: 30 },
-    color: "#a78bfa",
-  },
-  tokyo: {
-    label: "Tokyo",
-    timezone: "Asia/Tokyo",
-    open: { hour: 9, minute: 0 },
-    close: { hour: 15, minute: 0 },
-    color: "#f59e0b",
-  },
-  hongKong: {
-    label: "HK",
-    timezone: "Asia/Hong_Kong",
-    open: { hour: 9, minute: 30 },
-    close: { hour: 16, minute: 0 },
-    color: "#22c55e",
-  },
-};
-
-export function getMarketSessionLabel(session: MarketSessionKey) {
-  return MARKET_SESSIONS[session].label;
+function nthWeekday(year: number, month: number, dayOfWeek: number, nth: number) {
+  const first = weekday({ year, month, day: 1 });
+  return 1 + ((dayOfWeek - first + 7) % 7) + (nth - 1) * 7;
 }
 
-function getParts(timestampMs: number, timezone: string) {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: timezone,
-    weekday: "short",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(new Date(timestampMs));
-  const map = new Map(parts.map((part) => [part.type, part.value]));
-  return {
-    weekday: map.get("weekday") ?? "",
-    year: map.get("year") ?? "",
-    month: map.get("month") ?? "",
-    day: map.get("day") ?? "",
-    hour: Number(map.get("hour") ?? 0),
-    minute: Number(map.get("minute") ?? 0),
-  };
+/** Anonymous Gregorian algorithm, minus two days. */
+function goodFriday(year: number) {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30;
+  const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - (c % 4)) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const n = h + l - 7 * m + 114;
+  const date = new Date(Date.UTC(year, Math.floor(n / 31) - 1, (n % 31) + 1) - 2 * DAY_MS);
+  return { month: date.getUTCMonth() + 1, day: date.getUTCDate() };
 }
 
-function localDayKey(timestampMs: number, timezone: string) {
-  const parts = getParts(timestampMs, timezone);
-  return `${parts.year}-${parts.month}-${parts.day}`;
+/** Fixed-date holidays move to the nearest weekday. */
+function isObserved(date: CivilDate, month: number, day: number) {
+  const holiday = weekday({ year: date.year, month, day });
+  const shift = holiday === 6 ? -1 : holiday === 0 ? 1 : 0;
+  return date.month === month && date.day === day + shift;
 }
 
-function isWeekday(timestampMs: number, timezone: string) {
-  const weekday = getParts(timestampMs, timezone).weekday;
-  return weekday !== "Sat" && weekday !== "Sun";
+export function usTradingDay(date: CivilDate): "closed" | ClockTime | null {
+  const { year, month, day } = date;
+  const thanksgiving = nthWeekday(year, 11, 4, 4);
+  const easter = goodFriday(year);
+  const newYear = weekday({ year, month: 1, day: 1 });
+  const closed =
+    // Unlike the other fixed holidays, a Saturday New Year is not observed on the Friday before.
+    (month === 1 && day === (newYear === 0 ? 2 : 1)) ||
+    (month === 1 && day === nthWeekday(year, 1, 1, 3)) ||
+    (month === 2 && day === nthWeekday(year, 2, 1, 3)) ||
+    (month === easter.month && day === easter.day) ||
+    (month === 5 && day + 7 > 31 && weekday(date) === 1) ||
+    isObserved(date, 6, 19) ||
+    isObserved(date, 7, 4) ||
+    (month === 9 && day === nthWeekday(year, 9, 1, 1)) ||
+    (month === 11 && day === thanksgiving) ||
+    isObserved(date, 12, 25);
+  if (closed) return "closed";
+  const early =
+    (month === 7 && day === 3) || (month === 11 && day === thanksgiving + 1) || (month === 12 && day === 24);
+  return early ? [13, 0] : null;
 }
 
-function localDateTimeToUtcMs(timezone: string, dayTimestampMs: number, hour: number, minute: number) {
-  const day = getParts(dayTimestampMs, timezone);
-  const utcGuess = Date.UTC(Number(day.year), Number(day.month) - 1, Number(day.day), hour, minute);
-  const guessParts = getParts(utcGuess, timezone);
-  const offsetMinutes =
-    (Date.UTC(
-      Number(guessParts.year),
-      Number(guessParts.month) - 1,
-      Number(guessParts.day),
-      guessParts.hour,
-      guessParts.minute,
-    ) -
-      utcGuess) /
-    60000;
-  return utcGuess - offsetMinutes * 60000;
-}
+// --- Session windows ----------------------------------------------------------
 
-function inferCandleDurationSeconds(candles: KlinePoint[]) {
-  if (candles.length < 2) return 60;
-  const samples = candles
-    .slice(-40)
-    .map((candle, index, sliced) => (index === 0 ? 0 : candle.time - sliced[index - 1].time))
-    .filter((value) => value > 0);
-  if (samples.length === 0) return 60;
-  samples.sort((a, b) => a - b);
-  return samples[Math.floor(samples.length / 2)];
-}
+const formatters = new Map<string, Intl.DateTimeFormat>();
 
-function findCandleForTime(candles: KlinePoint[], targetMs: number, durationSeconds: number) {
-  const targetSeconds = Math.floor(targetMs / 1000);
-  return candles.find((candle) => targetSeconds >= candle.time && targetSeconds < candle.time + durationSeconds);
-}
-
-function findBoundaryPrice(candles: KlinePoint[], targetMs: number, durationSeconds: number) {
-  const targetSeconds = Math.floor(targetMs / 1000);
-  const exact = candles.find((candle) => candle.time === targetSeconds);
-  if (exact) {
-    return { time: exact.time, price: exact.open };
-  }
-
-  let previous: KlinePoint | null = null;
-  for (const candle of candles) {
-    if (candle.time + durationSeconds <= targetSeconds) {
-      previous = candle;
-      continue;
-    }
-    break;
-  }
-  if (previous) {
-    return { time: previous.time + durationSeconds, price: previous.close };
-  }
-
-  return null;
-}
-
-function sessionMoves(
-  candles: KlinePoint[],
-  sessionKey: MarketSessionKey,
-  session: MarketSessionDefinition,
-): MarketSessionMove[] {
-  if (candles.length === 0) return [];
-  const durationSeconds = inferCandleDurationSeconds(candles);
-  if (durationSeconds >= 24 * 60 * 60) return [];
-
-  const moves: MarketSessionMove[] = [];
-  const seenDays = new Set<string>();
-  for (const candle of candles) {
-    const dayMs = candle.time * 1000;
-    if (!isWeekday(dayMs, session.timezone)) continue;
-    const dayKey = localDayKey(dayMs, session.timezone);
-    if (seenDays.has(dayKey)) continue;
-    seenDays.add(dayKey);
-
-    const openMs = localDateTimeToUtcMs(session.timezone, dayMs, session.open.hour, session.open.minute);
-    const closeMs = localDateTimeToUtcMs(session.timezone, dayMs, session.close.hour, session.close.minute);
-    const openBoundary = findBoundaryPrice(candles, openMs, durationSeconds);
-    const closeBoundary = findBoundaryPrice(candles, closeMs, durationSeconds);
-    if (!openBoundary || !closeBoundary || openBoundary.time >= closeBoundary.time) continue;
-
-    const changePct = ((closeBoundary.price - openBoundary.price) / openBoundary.price) * 100;
-    moves.push({
-      session: sessionKey,
-      sessionLabel: session.label,
-      dayKey,
-      label: dayKey.slice(5),
-      openTime: openBoundary.time as UTCTimestamp,
-      closeTime: closeBoundary.time as UTCTimestamp,
-      openPrice: openBoundary.price,
-      closePrice: closeBoundary.price,
-      changePct,
+function formatter(timezone: string) {
+  let format = formatters.get(timezone);
+  if (!format) {
+    // Building one of these costs far more than using it.
+    format = new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone,
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      hourCycle: "h23",
     });
+    formatters.set(timezone, format);
   }
-  return moves;
+  return format;
 }
 
-function statsFromMoves(
-  moves: MarketSessionMove[],
-  label: string,
-  sessions: MarketSessionKey[],
-  recentCount: number,
-): MarketSessionStats {
-  const sortedMoves = [...moves].sort((a, b) => Number(a.closeTime) - Number(b.closeTime));
-  const up = sortedMoves.filter((move) => move.changePct > 0.02).length;
-  const down = sortedMoves.filter((move) => move.changePct < -0.02).length;
-  const flat = sortedMoves.length - up - down;
-  const changes = sortedMoves.map((move) => move.changePct).sort((a, b) => a - b);
-  const median =
-    changes.length === 0
-      ? 0
-      : changes.length % 2 === 1
-        ? changes[Math.floor(changes.length / 2)]
-        : (changes[changes.length / 2 - 1] + changes[changes.length / 2]) / 2;
+function wallClock(ms: number, timezone: string) {
+  const parts: Record<string, number> = {};
+  for (const part of formatter(timezone).formatToParts(ms)) parts[part.type] = Number(part.value);
+  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
+}
 
+function toUnixSeconds(dayStart: number, [hour, minute]: ClockTime, timezone: string) {
+  const wall = dayStart + (hour * 60 + minute) * 60_000;
+  const guess = wall - (wallClock(wall, timezone) - wall);
+  // The offset was read at the wrong instant; read it again at the guess to be right across DST changes.
+  return (wall - (wallClock(guess, timezone) - guess)) / 1000;
+}
+
+/** Trading sessions that overlap [from, to], both unix seconds. */
+export function sessionWindows(session: MarketSessionKey, from: number, to: number): SessionWindow[] {
+  const { timezone, open, close, calendar } = MARKET_SESSIONS[session];
+  const windows: SessionWindow[] = [];
+  const firstDay = Math.floor(wallClock(from * 1000, timezone) / DAY_MS) * DAY_MS;
+  const lastDay = wallClock(to * 1000, timezone);
+
+  for (let dayStart = firstDay; dayStart <= lastDay; dayStart += DAY_MS) {
+    const day = new Date(dayStart);
+    if (day.getUTCDay() === 0 || day.getUTCDay() === 6) continue;
+    const special = calendar?.({ year: day.getUTCFullYear(), month: day.getUTCMonth() + 1, day: day.getUTCDate() });
+    if (special === "closed") continue;
+    const window = {
+      session,
+      dayKey: day.toISOString().slice(0, 10),
+      open: toUnixSeconds(dayStart, open, timezone),
+      close: toUnixSeconds(dayStart, special ?? close, timezone),
+    };
+    if (window.close > from && window.open < to) windows.push(window);
+  }
+  return windows;
+}
+
+/** A move smaller than this is noise, not an up day. */
+const FLAT_PCT = 0.02;
+
+/** Needs candles fine enough to have one opening exactly at each session boundary (15m works for all). */
+export function calcSessionStats(candles: KlinePoint[], session: MarketSessionKey): SessionStats {
+  const priceAt = new Map(candles.map((candle) => [candle.time, candle.open]));
+  const windows =
+    candles.length > 0 ? sessionWindows(session, candles[0].time, candles[candles.length - 1].time) : [];
+  const moves = windows.flatMap((window): SessionMove[] => {
+    const open = priceAt.get(window.open);
+    const close = priceAt.get(window.close);
+    return open && close ? [{ ...window, changePct: (close / open - 1) * 100 }] : [];
+  });
+
+  const sorted = moves.map((move) => move.changePct).sort((a, b) => a - b);
+  const total = sorted.length;
+  const middle = Math.floor(total / 2);
   return {
-    session: sessions.length === 1 ? sessions[0] : "mixed",
-    sessions,
-    label,
-    total: sortedMoves.length,
-    up,
-    down,
-    flat,
-    winRate: sortedMoves.length > 0 ? up / sortedMoves.length : 0,
-    avgChangePct:
-      sortedMoves.length > 0 ? sortedMoves.reduce((sum, move) => sum + move.changePct, 0) / sortedMoves.length : 0,
-    medianChangePct: median,
-    maxChangePct: changes.length > 0 ? changes[changes.length - 1] : 0,
-    minChangePct: changes.length > 0 ? changes[0] : 0,
-    recent: sortedMoves.slice(-recentCount).reverse(),
+    session,
+    total,
+    up: sorted.filter((value) => value > FLAT_PCT).length,
+    avgChangePct: total ? sorted.reduce((sum, value) => sum + value, 0) / total : 0,
+    medianChangePct: total ? (total % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2) : 0,
+    maxChangePct: total ? sorted[total - 1] : 0,
+    minChangePct: total ? sorted[0] : 0,
+    moves: moves.reverse(),
   };
-}
-
-export function calcMarketSessionStats(
-  candles: KlinePoint[],
-  sessionKey: MarketSessionKey,
-  recentCount = 10,
-): MarketSessionStats {
-  const session = MARKET_SESSIONS[sessionKey];
-  return statsFromMoves(sessionMoves(candles, sessionKey, session), session.label, [sessionKey], recentCount);
-}
-
-export function calcVisibleMarketSessionStats(
-  candles: KlinePoint[],
-  visibility: MarketSessionVisibility,
-  recentCount = 10,
-): MarketSessionStats {
-  const visibleSessions = Object.entries(MARKET_SESSIONS).filter(
-    ([key]) => visibility[key as MarketSessionKey],
-  ) as Array<[MarketSessionKey, MarketSessionDefinition]>;
-  const moves = visibleSessions.flatMap(([key, session]) => sessionMoves(candles, key, session));
-  const label =
-    visibleSessions.length === 0
-      ? "未选择时段"
-      : visibleSessions.map(([, session]) => session.label).join(" / ");
-  return statsFromMoves(
-    moves,
-    label,
-    visibleSessions.map(([key]) => key),
-    recentCount,
-  );
-}
-
-export function buildMarketSessionMarkers(
-  candles: KlinePoint[],
-  visibility: MarketSessionVisibility,
-): MarketSessionMarker[] {
-  if (candles.length === 0) return [];
-  const durationSeconds = inferCandleDurationSeconds(candles);
-  if (durationSeconds >= 24 * 60 * 60) return [];
-
-  const markers: MarketSessionMarker[] = [];
-  const visibleSessions = Object.entries(MARKET_SESSIONS).filter(
-    ([key]) => visibility[key as MarketSessionKey],
-  ) as Array<[MarketSessionKey, MarketSessionDefinition]>;
-
-  for (const [, session] of visibleSessions) {
-    const seenDays = new Set<string>();
-    for (const candle of candles) {
-      const dayMs = candle.time * 1000;
-      if (!isWeekday(dayMs, session.timezone)) continue;
-      const dayKey = localDayKey(dayMs, session.timezone);
-      if (seenDays.has(dayKey)) continue;
-      seenDays.add(dayKey);
-
-      const openMs = localDateTimeToUtcMs(session.timezone, dayMs, session.open.hour, session.open.minute);
-      const closeMs = localDateTimeToUtcMs(session.timezone, dayMs, session.close.hour, session.close.minute);
-      const openCandle = findCandleForTime(candles, openMs, durationSeconds);
-      const closeCandle = findCandleForTime(candles, closeMs, durationSeconds);
-
-      if (openCandle) {
-        markers.push({
-          time: openCandle.time as UTCTimestamp,
-          side: "below",
-          color: session.color,
-          text: `${session.label} 开盘`,
-        });
-      }
-      if (closeCandle) {
-        markers.push({
-          time: closeCandle.time as UTCTimestamp,
-          side: "above",
-          color: session.color,
-          text: `${session.label} 收盘`,
-        });
-      }
-    }
-  }
-
-  return markers.sort((a, b) => Number(a.time) - Number(b.time));
 }

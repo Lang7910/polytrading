@@ -2,9 +2,8 @@ export type Asset = "BTC" | "ETH" | "SOL" | "XRP" | "DOGE" | "BNB";
 
 export type Timeframe = "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
 
-export type SidebarFilter = "all" | "5m" | "15m" | "1h" | "4h" | "1d" | "1w";
-
 export interface KlinePoint {
+  /** Open time, unix seconds. */
   time: number;
   open: number;
   high: number;
@@ -13,57 +12,65 @@ export interface KlinePoint {
   volume?: number;
 }
 
-export interface PriceTargetPrediction {
-  id: string;
-  label: string;
-  timeLabel: string;
-  price: number;
-  yesProbability: number;
-  timeframe: Timeframe;
-  source: "real";
-  marketId: string;
-  conditionId: string;
-  question: string;
-  matchQuality: "strict" | "heuristic";
-  priceTargetType?: "above-below" | "range" | "hit" | "generic";
-  comparator?: "above" | "below";
-  rangeLow?: number;
-  rangeHigh?: number;
-}
+export type ConnectionStatus = "connecting" | "live" | "offline";
 
-export interface OutcomeQuote {
+// --- Prediction markets ---------------------------------------------------
+
+/** How often Polymarket lists a new event of a series. */
+export type Cadence = "5m" | "15m" | "1h" | "4h" | "1d" | "1w" | "1M";
+
+/**
+ * directional: closes higher or lower than it opened
+ * above:       settles above a strike at expiry
+ * range:       settles inside a bucket at expiry
+ * hit:         touches a level at any time before expiry
+ */
+export type EventKind = "directional" | "above" | "range" | "hit";
+
+export interface PredictionMarket {
+  id: string;
+  /** Strike for "above" and "hit". */
+  strike?: number;
+  /** Bucket bounds for "range"; an absent bound means open-ended. */
+  low?: number;
+  high?: number;
+  /** For "hit": which way price has to travel to reach the strike. */
+  side?: "up" | "down";
+  /** Probability of YES (or Up), 0..1. */
+  yes: number;
+  /** Best bid / ask of the YES token. NO is the mirror image: 1 - ask / 1 - bid. */
   bid?: number;
   ask?: number;
-  mid?: number;
-  price?: number;
-  updatedAt?: number;
+  volume24h: number;
+  yesToken?: string;
 }
 
-export interface DirectionalPrediction {
-  timeframe: Exclude<Timeframe, "1m">;
-  yes: number;
-  no: number;
-  buyYes?: number;
-  buyNo?: number;
-  yesQuote?: OutcomeQuote;
-  noQuote?: OutcomeQuote;
-  quoteMode?: "gamma" | "clob";
-  marketId?: string;
-  conditionId?: string;
-  startDate?: string;
-  endDate?: string;
-  source?: "real";
-  status?: "active" | "resolving" | "closed";
+export interface PredictionEvent {
+  id: string;
+  slug: string;
+  title: string;
+  kind: EventKind;
+  cadence: Cadence;
+  /** Unix ms. Only set for directional windows. */
+  startTime?: number;
+  /** Unix ms. */
+  endTime: number;
+  markets: PredictionMarket[];
 }
 
-export interface PolymarketDiagnostics {
-  ok: boolean;
-  reason: string | null;
-  fetchedAt: number | null;
-  rawCount: number;
-  parsedCount: number;
-  sourceMode: "real";
+export interface PredictionFeed {
+  asset: Asset;
+  events: PredictionEvent[];
+  /** Unix ms at which the upstream data was read. */
+  fetchedAt: number;
 }
+
+export interface Quote {
+  bid?: number;
+  ask?: number;
+}
+
+// --- Chart settings -------------------------------------------------------
 
 export type MAType = "sma" | "ema" | "wma" | "hma";
 
@@ -77,55 +84,16 @@ export interface MovingAverageConfig {
 
 export interface ChartIndicators {
   movingAverages: MovingAverageConfig[];
-  boll: {
-    enabled: boolean;
-    period: number;
-    stdDev: number;
-  };
-  rsi: {
-    enabled: boolean;
-    period: number;
-  };
-  macd: {
-    enabled: boolean;
-    fast: number;
-    slow: number;
-    signal: number;
-  };
-  dfma: {
-    enabled: boolean;
-  };
+  boll: { enabled: boolean; period: number; stdDev: number };
+  rsi: { enabled: boolean; period: number };
+  macd: { enabled: boolean; fast: number; slow: number; signal: number };
+  dfma: { enabled: boolean };
+  volume: { enabled: boolean };
 }
 
-export interface PolymarketContract {
-  id: string;
-  conditionId: string;
-  title: string;
-  asset: Asset;
-  timeframe: "5m" | "15m" | "1h" | "4h" | "1d";
-  startDate?: string;
-  endDate: string;
-  probabilities: {
-    yes: number;
-    no: number;
-  };
-  quotes?: {
-    yes?: OutcomeQuote;
-    no?: OutcomeQuote;
-  };
-  quoteMode?: "gamma" | "clob";
-  clobTokenIds?: string[];
-  yesTokenId?: string;
-  noTokenId?: string;
-  status: "active" | "resolving" | "closed";
-  marketType: "directional" | "price-target";
-  priceTargetType?: "above-below" | "range" | "hit" | "generic";
-  priceTargets?: number[];
-  priceTargetLevels?: Array<{
-    label: string;
-    price: number;
-    yesProbability: number;
-  }>;
-  source: "real";
-  matchQuality: "strict" | "heuristic";
+export interface ForecastLayers {
+  /** Implied price cone drawn to the right of the last candle. */
+  cone: boolean;
+  /** Probabilities of the selected event, drawn at its expiry. */
+  profile: boolean;
 }

@@ -1,4 +1,4 @@
-import { TradingTerminal } from "@/components/trading-terminal";
+import { TradingTerminal } from "@/components/terminal";
 
 export default function Home() {
   return <TradingTerminal />;
