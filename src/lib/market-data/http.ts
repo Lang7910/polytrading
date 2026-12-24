@@ -4,6 +4,12 @@ import type { Ticker } from "@/lib/types";
 export function createClient(hosts: string[]) {
   let preferred = 0;
   return async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
+    if (signal) {
+      // Let Strict Mode clean up its first effect before starting any network requests.
+      await Promise.resolve();
+      signal.throwIfAborted();
+    }
+
     let failure: unknown;
     for (let i = 0; i < hosts.length; i += 1) {
       const host = (preferred + i) % hosts.length;
