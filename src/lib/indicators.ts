@@ -198,7 +198,7 @@ export function calcMACD(candles: KlinePoint[], fast = 12, slow = 26, signal = 9
     histogram.push({
       time: item.time,
       value,
-      color: value >= 0 ? "rgba(59,130,246,0.7)" : "rgba(239,68,68,0.7)",
+      color: value >= 0 ? "rgba(76,141,255,0.7)" : "rgba(255,93,93,0.7)",
     });
   }
 

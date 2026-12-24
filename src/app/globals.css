@@ -1,59 +1,41 @@
 @import "tailwindcss";
 
+@theme {
+  --color-canvas: #0b0e13;
+  --color-panel: #10141b;
+  --color-raised: #181e28;
+  --color-line: #222936;
+  --color-bright: #e6eaf0;
+  --color-body: #b4bdca;
+  --color-muted: #8b96a5;
+
+  /* Keep in step with COLORS in lib/constants.ts, which the chart canvas uses. */
+  --color-up: #4c8dff;
+  --color-down: #ff5d5d;
+  --color-forecast: #34d399;
+
+  --font-sans: Inter, "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
 :root {
-  --background: #0a0a0a;
-  --foreground: #a1a1aa;
-  --font-geist-sans: Inter, "Segoe UI", Arial, sans-serif;
-  --font-geist-mono: "JetBrains Mono", Consolas, "Courier New", monospace;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #a1a1aa;
-  }
+  color-scheme: dark;
 }
 
 * {
-  border-color: #222222;
+  border-color: var(--color-line);
   scrollbar-width: thin;
-  scrollbar-color: #3f3f46 #09090b;
+  scrollbar-color: #2f3847 transparent;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-geist-sans), sans-serif;
+  background: var(--color-canvas);
+  color: var(--color-body);
+  font-family: var(--font-sans);
 }
 
-*::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-
-*::-webkit-scrollbar-track {
-  background: #09090b;
-}
-
-*::-webkit-scrollbar-thumb {
-  background: #3f3f46;
-  border: 2px solid #09090b;
-  border-radius: 8px;
-}
-
-*::-webkit-scrollbar-thumb:hover {
-  background: #52525b;
-}
-
-.font-mono {
-  font-family: var(--font-geist-mono), monospace;
+:focus-visible {
+  outline: 2px solid var(--color-forecast);
+  outline-offset: 1px;
 }
 
 .cl-card,

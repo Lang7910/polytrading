@@ -8,17 +8,7 @@ import { clerkDarkAppearance } from "@/lib/clerk-appearance";
 const isClerkEnabled = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
 
 export function AuthControls() {
-  const { t } = useI18n();
-
-  if (!isClerkEnabled) {
-    return (
-      <div className="rounded-md border border-amber-900/50 bg-amber-950/20 px-2 py-1 text-[11px] text-amber-300">
-        {t("auth.off")}
-      </div>
-    );
-  }
-
-  return <EnabledAuthControls />;
+  return isClerkEnabled ? <EnabledAuthControls /> : null;
 }
 
 function EnabledAuthControls() {

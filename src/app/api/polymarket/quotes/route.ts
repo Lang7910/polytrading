@@ -1,71 +1,52 @@
 import { NextResponse } from "next/server";
+import type { Quote } from "@/lib/types";
 
-const CLOB_TIMEOUT_MS = 10000;
-const MAX_TOKENS = 40;
+/** Polling fallback for browsers that cannot hold Polymarket's WebSocket open. */
 
-interface QuoteResult {
-  ask?: number;
-  mid?: number;
-}
+const CLOB_URL = (process.env.POLYMARKET_CLOB_URL || "https://clob.polymarket.com")
+  .replace(/[`'"]/g, "")
+  .trim()
+  .replace(/\/+$/, "");
 
-function toFinitePrice(value: unknown) {
-  const price = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
-  return Number.isFinite(price) && price >= 0 && price <= 1 ? price : undefined;
-}
+const TIMEOUT_MS = 10_000;
+const MAX_TOKENS = 200;
 
-async function fetchJson<T>(url: string, signal: AbortSignal): Promise<T | null> {
-  try {
-    const response = await fetch(url, { cache: "no-store", signal });
-    if (!response.ok) return null;
-    return (await response.json()) as T;
-  } catch {
-    return null;
-  }
-}
-
-async function fetchTokenQuote(base: string, tokenId: string, signal: AbortSignal): Promise<[string, QuoteResult]> {
-  const [price, midpoint] = await Promise.all([
-    fetchJson<{ price?: string | number }>(
-      `${base}/price?token_id=${encodeURIComponent(tokenId)}&side=BUY`,
-      signal,
-    ),
-    fetchJson<{ mid?: string | number }>(`${base}/midpoint?token_id=${encodeURIComponent(tokenId)}`, signal),
-  ]);
-
-  return [
-    tokenId,
-    {
-      ask: toFinitePrice(price?.price),
-      mid: toFinitePrice(midpoint?.mid),
-    },
-  ];
+function toPrice(value: unknown) {
+  const price = Number(value);
+  return value !== undefined && price > 0 && price < 1 ? price : undefined;
 }
 
 export async function POST(request: Request) {
-  const rawBase = process.env.POLYMARKET_CLOB_URL || "https://clob.polymarket.com";
-  const base = rawBase.replace(/[`'"]/g, "").trim().replace(/\/+$/, "");
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), CLOB_TIMEOUT_MS);
+  const body = (await request.json().catch(() => null)) as { tokenIds?: unknown } | null;
+  const tokenIds = Array.from(
+    new Set(
+      (Array.isArray(body?.tokenIds) ? body.tokenIds : []).filter(
+        (item): item is string => typeof item === "string" && /^\d{1,80}$/.test(item),
+      ),
+    ),
+  ).slice(0, MAX_TOKENS);
+  if (tokenIds.length === 0) {
+    return NextResponse.json({ error: "no_tokens" }, { status: 400 });
+  }
 
   try {
-    const body = (await request.json()) as { tokenIds?: unknown };
-    const tokenIds = Array.from(
-      new Set(
-        (Array.isArray(body.tokenIds) ? body.tokenIds : [])
-          .map((item) => (typeof item === "string" ? item.trim() : ""))
-          .filter(Boolean),
-      ),
-    ).slice(0, MAX_TOKENS);
-
-    const entries = await Promise.all(tokenIds.map((tokenId) => fetchTokenQuote(base, tokenId, controller.signal)));
-    return NextResponse.json({
-      ok: true,
-      data: Object.fromEntries(entries),
-      fetchedAt: Date.now(),
+    const response = await fetch(`${CLOB_URL}/prices`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(tokenIds.flatMap((id) => [{ token_id: id, side: "BUY" }, { token_id: id, side: "SELL" }])),
+      cache: "no-store",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-  } catch {
-    return NextResponse.json({ ok: false, data: {}, fetchedAt: Date.now(), reason: "clob_quote_fetch_failed" }, { status: 200 });
-  } finally {
-    clearTimeout(timeout);
+    if (!response.ok) throw new Error(`CLOB responded ${response.status}`);
+    const prices = (await response.json()) as Record<string, { BUY?: string; SELL?: string }>;
+    // CLOB sides name the resting order: BUY is the best bid, SELL is the best ask.
+    const quotes: Record<string, Quote> = {};
+    for (const [id, price] of Object.entries(prices)) {
+      quotes[id] = { bid: toPrice(price.BUY), ask: toPrice(price.SELL) };
+    }
+    return NextResponse.json({ quotes });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "CLOB is unreachable";
+    return NextResponse.json({ error: message }, { status: 502 });
   }
 }
