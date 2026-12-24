@@ -28,10 +28,17 @@ import { COLORS, TIMEFRAME_SECONDS } from "@/lib/constants";
 import type { DfmaSignal } from "@/lib/dfma-indicator";
 import { PRICE_DECIMALS, toIntlLocale } from "@/lib/format";
 import type { ImpliedBands } from "@/lib/implied";
-import { MARKET_SESSIONS, SESSION_KEYS, sessionWindows, type MarketSessionVisibility } from "@/lib/market-sessions";
-import type { Asset, ChartIndicators, ForecastLayers, KlinePoint, Timeframe } from "@/lib/types";
+import {
+  MARKET_SESSIONS,
+  SESSION_KEYS,
+  sessionWindows,
+  usPhaseWindows,
+  type MarketSessionVisibility,
+} from "@/lib/market-sessions";
+import type { Asset, ChartIndicators, ForecastLayers, KlinePoint, PriceSource, Timeframe } from "@/lib/types";
 
 interface TradingChartProps {
+  source: PriceSource;
   asset: Asset;
   timeframe: Timeframe;
   candles: KlinePoint[];
@@ -203,6 +210,7 @@ function signalMarker(signal: DfmaSignal, time: Time): SeriesMarker<Time> {
 }
 
 export const TradingChart = memo(function TradingChart({
+  source,
   asset,
   timeframe,
   candles,
@@ -214,12 +222,14 @@ export const TradingChart = memo(function TradingChart({
   resetSignal,
   onReachStart,
 }: TradingChartProps) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const handleRef = useRef<ChartHandle | null>(null);
   const [hoverTime, setHoverTime] = useState<number | null>(null);
 
-  const chartKey = `${asset}-${timeframe}`;
+  const chartKey = `${source}:${asset}-${timeframe}`;
+  // Shared by all sources, so that switching exchange keeps the view.
+  const storageKey = `${asset}-${timeframe}`;
   const interval = TIMEFRAME_SECONDS[timeframe];
   // Daily candles belong to a UTC date; shifting them would label them with the wrong day.
   const timeOffset = timeframe === "1d" ? 0 : new Date().getTimezoneOffset() * -60;
@@ -237,9 +247,9 @@ export const TradingChart = memo(function TradingChart({
   }, [cone, interval, last, layers.cone, layers.profile, selection]);
 
   // Read by chart callbacks, which outlive the render that created them.
-  const latest = useRef({ chartKey, lastIndex, onReachStart, timeOffset, viewKey: "", isDefaultView: false });
+  const latest = useRef({ chartKey, storageKey, lastIndex, onReachStart, timeOffset, viewKey: "", isDefaultView: false });
   useEffect(() => {
-    Object.assign(latest.current, { chartKey, lastIndex, onReachStart, timeOffset });
+    Object.assign(latest.current, { chartKey, storageKey, lastIndex, onReachStart, timeOffset });
   });
 
   useEffect(() => {
@@ -252,13 +262,13 @@ export const TradingChart = memo(function TradingChart({
 
     let saveTimer = 0;
     chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-      const { chartKey: key, viewKey, lastIndex: end, onReachStart: reachStart } = state;
+      const { chartKey: key, storageKey: storage, viewKey, lastIndex: end, onReachStart: reachStart } = state;
       // Until this symbol's view has been set, the range still belongs to the previous one.
       if (!range || viewKey !== key) return;
       if (range.from < LOAD_OLDER_WITHIN) reachStart();
       window.clearTimeout(saveTimer);
       if (state.isDefaultView) return;
-      saveTimer = window.setTimeout(() => writeView(key, { left: range.from - end, right: range.to - end }), 400);
+      saveTimer = window.setTimeout(() => writeView(storage, { left: range.from - end, right: range.to - end }), 400);
     });
     chart.subscribeCrosshairMove((param) => {
       setHoverTime(param.time === undefined ? null : Number(param.time) - state.timeOffset);
@@ -358,15 +368,28 @@ export const TradingChart = memo(function TradingChart({
   const firstTime = candles[0]?.time;
   const bands = useMemo(() => {
     if (firstTime === undefined || lastTime === undefined || interval >= 86_400) return [];
-    return SESSION_KEYS.filter((key) => sessions[key]).flatMap((key) =>
-      sessionWindows(key, firstTime, lastTime + futureBars * interval).map(({ open, close }) => ({
+    const end = lastTime + futureBars * interval;
+    const regular = SESSION_KEYS.filter((key) => sessions[key]).flatMap((key) =>
+      sessionWindows(key, firstTime, end).map(({ open, close }) => ({
         open,
         close,
         color: MARKET_SESSIONS[key].color,
         label: MARKET_SESSIONS[key].label,
       })),
     );
-  }, [firstTime, futureBars, interval, lastTime, sessions]);
+    // On wider candles the phases are too short to tell apart.
+    if (!sessions.nasdaq || interval > 3600) return regular;
+    const extended = usPhaseWindows(firstTime, end)
+      .filter(({ phase }) => phase !== "regular")
+      .map(({ phase, open, close }) => ({
+        open,
+        close,
+        color: MARKET_SESSIONS.nasdaq.color,
+        label: t(`session.${phase}`),
+        isExtended: true,
+      }));
+    return [...regular, ...extended];
+  }, [firstTime, futureBars, interval, lastTime, sessions, t]);
 
   useEffect(() => {
     handleRef.current?.sessions.update(
@@ -402,16 +425,16 @@ export const TradingChart = memo(function TradingChart({
     const end = state.lastIndex;
     const bars = Math.min(DEFAULT_BARS, end);
     const defaultRight = Math.max(4, Math.min(futureBars + 2, Math.round(bars * MAX_DEFAULT_FUTURE)));
-    const saved = isNewChart && !isReset ? readView(chartKey) : null;
+    const saved = isNewChart && !isReset ? readView(storageKey) : null;
     // A view further back than the first page of candles would open on empty space.
     const stored = saved && end + saved.right >= MIN_RESTORED_BARS ? saved : null;
-    if (isReset) clearView(chartKey);
+    if (isReset) clearView(storageKey);
     const view = stored ?? { left: -bars, right: defaultRight };
     state.viewKey = chartKey;
     state.isDefaultView = !stored;
     handle.chart.timeScale().setVisibleLogicalRange({ from: end + view.left, to: end + view.right });
     handle.candles.priceScale().applyOptions({ autoScale: true });
-  }, [chartKey, futureBars, hasCandles, resetSignal]);
+  }, [chartKey, futureBars, hasCandles, resetSignal, storageKey]);
 
   return (
     <div className="relative h-full min-h-0 w-full">

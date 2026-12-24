@@ -1,42 +1,46 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { fetchTickers, streamUrls, toTicker, type Ticker } from "@/lib/binance";
 import { ASSETS } from "@/lib/constants";
+import { marketData } from "@/lib/market-data";
+import type { TickerMap } from "@/lib/market-data/types";
 import { openSocket } from "@/lib/socket";
-import type { Asset } from "@/lib/types";
-
-interface MiniTickerMessage {
-  data?: { s?: string; c?: string; o?: string };
-}
+import type { PriceSource } from "@/lib/types";
 
 const FLUSH_MS = 500;
+const NO_TICKERS: TickerMap = {};
 
-export function useTickers() {
-  const [tickers, setTickers] = useState<Partial<Record<Asset, Ticker>>>({});
+export function useTickers(source: PriceSource) {
+  const [state, setState] = useState({ source, tickers: NO_TICKERS });
 
   useEffect(() => {
     const controller = new AbortController();
-    // One message per symbol per second; gather them into a single render.
-    let pending: Partial<Record<Asset, Ticker>> = {};
+    const market = marketData(source);
+    const stream = market.tickerStream(ASSETS);
+    const update = (change: (current: TickerMap) => TickerMap) =>
+      setState((previous) => ({ source, tickers: change(previous.source === source ? previous.tickers : NO_TICKERS) }));
+
+    // Several messages per symbol per second; gather them into a single render.
+    let pending: TickerMap = {};
     const flush = window.setInterval(() => {
       if (Object.keys(pending).length === 0) return;
       const batch = pending;
       pending = {};
-      setTickers((previous) => ({ ...previous, ...batch }));
+      update((current) => ({ ...current, ...batch }));
     }, FLUSH_MS);
 
-    fetchTickers(ASSETS, controller.signal)
-      .then((initial) => setTickers((live) => ({ ...initial, ...live })))
+    market
+      .fetchTickers(ASSETS, controller.signal)
+      .then((initial) => update((live) => ({ ...initial, ...live })))
       .catch(() => undefined); // The stream fills these in.
 
     const close = openSocket({
-      urls: streamUrls(ASSETS.map((asset) => `${asset.toLowerCase()}usdt@miniTicker`)),
+      urls: stream.urls,
+      ping: stream.ping,
+      onOpen: (send) => stream.subscribe && send(JSON.stringify(stream.subscribe)),
       onMessage: (message) => {
-        const { s, c, o } = (message as MiniTickerMessage).data ?? {};
-        const asset = s?.replace(/USDT$/, "") as Asset | undefined;
-        if (!asset || !ASSETS.includes(asset)) return;
-        pending[asset] = toTicker(Number(o), Number(c));
+        const tickers = stream.parse(message);
+        if (tickers) pending = { ...pending, ...tickers };
       },
     });
     return () => {
@@ -44,7 +48,7 @@ export function useTickers() {
       window.clearInterval(flush);
       close();
     };
-  }, []);
+  }, [source]);
 
-  return tickers;
+  return state.source === source ? state.tickers : NO_TICKERS;
 }

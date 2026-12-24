@@ -41,7 +41,6 @@ export const MARKET_SESSIONS: Record<MarketSessionKey, SessionDefinition> = {
 };
 
 export interface SessionWindow {
-  session: MarketSessionKey;
   /** YYYY-MM-DD in the exchange's own timezone. */
   dayKey: string;
   /** Unix seconds. */
@@ -54,7 +53,6 @@ export interface SessionMove extends SessionWindow {
 }
 
 export interface SessionStats {
-  session: MarketSessionKey;
   total: number;
   up: number;
   avgChangePct: number;
@@ -169,7 +167,6 @@ export function sessionWindows(session: MarketSessionKey, from: number, to: numb
     const special = calendar?.({ year: day.getUTCFullYear(), month: day.getUTCMonth() + 1, day: day.getUTCDate() });
     if (special === "closed") continue;
     const window = {
-      session,
       dayKey: day.toISOString().slice(0, 10),
       open: toUnixSeconds(dayStart, open, timezone),
       close: toUnixSeconds(dayStart, special ?? close, timezone),
@@ -179,14 +176,86 @@ export function sessionWindows(session: MarketSessionKey, from: number, to: numb
   return windows;
 }
 
+// --- US extended hours ----------------------------------------------------------
+
+export type UsPhase = "overnight" | "pre" | "regular" | "post";
+
+export const US_PHASES: UsPhase[] = ["overnight", "pre", "regular", "post"];
+
+export interface UsPhaseWindow extends SessionWindow {
+  phase: UsPhase;
+}
+
+/**
+ * US exchanges trade 23 hours a day since the evening of Sunday, 6 December 2026. The night session
+ * belongs to the trading day it leads into, so there is none before a holiday.
+ */
+const FIRST_OVERNIGHT_DAY = "2026-12-07";
+
+/** Each trading day split into its phases, in order. All but the night session apply to earlier years too. */
+export function usPhaseWindows(from: number, to: number): UsPhaseWindow[] {
+  const { timezone, open } = MARKET_SESSIONS.nasdaq;
+  // The last trading day in view may be tomorrow's, which begins at 21:00 tonight.
+  return sessionWindows("nasdaq", from - 86_400, to + 86_400)
+    .flatMap(({ dayKey, close }): UsPhaseWindow[] => {
+      const dayStart = Date.parse(`${dayKey}T00:00:00Z`);
+      const at = (hour: number, minute = 0) => toUnixSeconds(dayStart, [hour, minute], timezone);
+      const isEarlyClose = close < at(16);
+      return [
+        ...(dayKey >= FIRST_OVERNIGHT_DAY
+          ? [{ phase: "overnight" as const, dayKey, open: toUnixSeconds(dayStart - DAY_MS, [21, 0], timezone), close: at(4) }]
+          : []),
+        { phase: "pre", dayKey, open: at(4), close: at(...open) },
+        { phase: "regular", dayKey, open: at(...open), close },
+        { phase: "post", dayKey, open: close, close: at(isEarlyClose ? 17 : 20) },
+      ];
+    })
+    .filter((window) => window.close > from && window.open < to);
+}
+
+/** Minutes that a timezone is ahead of UTC at a given moment. */
+export function utcOffset(timezone: string, ms: number) {
+  const minute = Math.floor(ms / 60_000) * 60_000;
+  return (wallClock(minute, timezone) - minute) / 60_000;
+}
+
+/** Whether clocks are on summer time, and when they next change. Null where they never do. */
+export function clockChange(timezone: string, ms: number): { isSummer: boolean; next: number } | null {
+  const offset = utcOffset(timezone, ms);
+  let changed = 0;
+  for (let day = 1; day <= 366 && !changed; day += 1) {
+    if (utcOffset(timezone, ms + day * DAY_MS) !== offset) changed = day;
+  }
+  if (!changed) return null;
+  let [low, high] = [ms + (changed - 1) * DAY_MS, ms + changed * DAY_MS];
+  while (high - low > 60_000) {
+    const middle = (low + high) / 2;
+    if (utcOffset(timezone, middle) === offset) low = middle;
+    else high = middle;
+  }
+  return { isSummer: utcOffset(timezone, high) < offset, next: Math.floor(high / 60_000) * 60_000 };
+}
+
+/** Regular hours of a session on the day of `ms`, as if that day traded normally. Unix ms. */
+export function regularHours(session: MarketSessionKey, ms: number) {
+  const { timezone, open, close } = MARKET_SESSIONS[session];
+  const dayStart = Math.floor(wallClock(ms, timezone) / DAY_MS) * DAY_MS;
+  return { open: toUnixSeconds(dayStart, open, timezone) * 1000, close: toUnixSeconds(dayStart, close, timezone) * 1000 };
+}
+
+// --- Statistics -------------------------------------------------------------------
+
 /** A move smaller than this is noise, not an up day. */
 const FLAT_PCT = 0.02;
 
 /** Needs candles fine enough to have one opening exactly at each session boundary (15m works for all). */
-export function calcSessionStats(candles: KlinePoint[], session: MarketSessionKey): SessionStats {
+export function calcSessionStats(candles: KlinePoint[], session: MarketSessionKey, phase: UsPhase = "regular"): SessionStats {
   const priceAt = new Map(candles.map((candle) => [candle.time, candle.open]));
+  const [from, to] = [candles[0]?.time ?? 0, candles.at(-1)?.time ?? 0];
   const windows =
-    candles.length > 0 ? sessionWindows(session, candles[0].time, candles[candles.length - 1].time) : [];
+    phase === "regular"
+      ? sessionWindows(session, from, to)
+      : usPhaseWindows(from, to).filter((window) => window.phase === phase);
   const moves = windows.flatMap((window): SessionMove[] => {
     const open = priceAt.get(window.open);
     const close = priceAt.get(window.close);
@@ -197,7 +266,6 @@ export function calcSessionStats(candles: KlinePoint[], session: MarketSessionKe
   const total = sorted.length;
   const middle = Math.floor(total / 2);
   return {
-    session,
     total,
     up: sorted.filter((value) => value > FLAT_PCT).length,
     avgChangePct: total ? sorted.reduce((sum, value) => sum + value, 0) / total : 0,

@@ -5,11 +5,13 @@ import { useI18n } from "@/components/i18n-provider";
 import { Ladder } from "@/components/terminal/ladder";
 import { changeTone, formatCountdown, formatDateTime, formatLevel, formatProbability } from "@/lib/format";
 import { probabilityAbove, type Expiry } from "@/lib/implied";
+import { sliceAt, type Smile } from "@/lib/options";
 import { cn } from "@/lib/utils";
 
 interface SettlementListProps {
   expiries: Expiry[];
   spot: number | null;
+  surface: Smile[] | null;
   now: number;
   /** End time of the expanded expiry. */
   selected: number | null;
@@ -18,7 +20,10 @@ interface SettlementListProps {
 
 const COLUMNS = "grid grid-cols-[76px_1fr_52px_40px] items-center gap-x-3";
 
-export function SettlementList({ expiries, spot, now, selected, onSelect }: SettlementListProps) {
+/** With less time than this left, the volatility of options expiring a day later says little. */
+const MIN_COMPARABLE_MS = 3_600_000;
+
+export function SettlementList({ expiries, spot, surface, now, selected, onSelect }: SettlementListProps) {
   const { t } = useI18n();
   const [ladder, setLadder] = useState<"above" | "range">("above");
 
@@ -43,6 +48,8 @@ export function SettlementList({ expiries, spot, now, selected, onSelect }: Sett
           const isOpen = endTime === selected;
           const above = spot === null ? null : probabilityAbove(expiry.distribution, spot);
           const shown = expiry[ladder] ?? expiry.above ?? expiry.range!;
+          const options =
+            isOpen && surface && spot !== null && endTime - now > MIN_COMPARABLE_MS ? sliceAt(surface, spot, endTime, now) : null;
           return (
             <li key={endTime} className={cn("-mx-2 rounded-md px-2", isOpen && "bg-raised/60 pb-2")}>
               <button
@@ -103,7 +110,7 @@ export function SettlementList({ expiries, spot, now, selected, onSelect }: Sett
                       </span>
                     )}
                   </div>
-                  <Ladder event={shown} spot={spot} />
+                  <Ladder event={shown} spot={spot} options={options} />
                 </div>
               )}
             </li>

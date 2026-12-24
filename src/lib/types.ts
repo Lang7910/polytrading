@@ -2,6 +2,20 @@ export type Asset = "BTC" | "ETH" | "SOL" | "XRP" | "DOGE" | "BNB";
 
 export type Timeframe = "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
 
+export type Exchange = "binance" | "okx" | "bybit";
+
+/** Spot, or the USDT-margined perpetual. */
+export type Product = "spot" | "perp";
+
+/** Where candles and ticker prices come from. */
+export type PriceSource = `${Exchange}-${Product}`;
+
+export interface Ticker {
+  price: number;
+  /** Change over the last 24 hours, in percent. */
+  changePct: number;
+}
+
 export interface KlinePoint {
   /** Open time, unix seconds. */
   time: number;

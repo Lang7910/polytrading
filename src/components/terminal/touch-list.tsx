@@ -65,7 +65,7 @@ export function TouchList({ events, spot, selected, onSelect }: TouchListProps) 
               </button>
               {isOpen && (
                 <div className="pt-1.5">
-                  <Ladder event={event} spot={spot} />
+                  <Ladder event={event} spot={spot} options={null} />
                 </div>
               )}
             </li>

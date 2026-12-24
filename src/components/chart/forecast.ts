@@ -24,6 +24,14 @@ export type ForecastProfile =
       endTime: number;
       label: string;
       levels: Array<{ price: number; probability: number; text: string }>;
+    }
+  | {
+      kind: "interest";
+      endTime: number;
+      label: string;
+      maxPain: number | null;
+      /** Open options per strike, in coins. */
+      levels: Array<{ price: number; call: number; put: number }>;
     };
 
 export interface ForecastState {
@@ -40,6 +48,8 @@ const SEGMENT_STEPS = 12;
 const PROFILE_WIDTH = 96;
 const MIN_PROFILE_WIDTH = 32;
 const LABEL_HEIGHT = 13;
+/** Strikes closer together than this share one pair of open-interest bars. */
+const INTEREST_ROW = 8;
 const TEXT = "#e6eaf0";
 const FONT = "11px system-ui, sans-serif";
 
@@ -223,6 +233,41 @@ export class ForecastPrimitive implements ISeriesPrimitive<Time> {
         context.fillStyle = TEXT;
         context.fillText(`${Math.round(bucket.probability * 100)}%`, textX, (labelTop + labelBottom) / 2);
       }
+      return;
+    }
+
+    if (profile.kind === "interest") {
+      const direction = opensRight ? 1 : -1;
+      const rows = new Map<number, { call: number; put: number }>();
+      for (const level of profile.levels) {
+        const py = y(level.price);
+        if (py === null || py < 0 || py > pane.height - 34) continue;
+        const key = Math.round(py / INTEREST_ROW);
+        const row = rows.get(key) ?? { call: 0, put: 0 };
+        rows.set(key, { call: row.call + level.call, put: row.put + level.put });
+      }
+      const peak = Math.max(...Array.from(rows.values(), (row) => Math.max(row.call, row.put)));
+      if (!(peak > 0)) return;
+      context.globalAlpha = 0.75;
+      for (const [key, row] of rows) {
+        const center = key * INTEREST_ROW;
+        context.fillStyle = COLORS.up;
+        context.fillRect(right, center - 3, direction * (row.call / peak) * maxWidth, 3);
+        context.fillStyle = COLORS.down;
+        context.fillRect(right, center + 1, direction * (row.put / peak) * maxWidth, 3);
+      }
+      const pain = profile.maxPain === null ? null : y(profile.maxPain);
+      if (pain !== null) {
+        context.strokeStyle = TEXT;
+        context.globalAlpha = 0.6;
+        context.setLineDash([2, 3]);
+        context.beginPath();
+        context.moveTo(Math.min(lastCandle, right), pain);
+        context.lineTo(right + direction * maxWidth, pain);
+        context.stroke();
+        context.setLineDash([]);
+      }
+      context.globalAlpha = 1;
       return;
     }
 

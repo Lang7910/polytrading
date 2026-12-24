@@ -1,18 +1,22 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useI18n } from "@/components/i18n-provider";
 import { PanelSection } from "@/components/terminal/panel-section";
+import { SegmentedControl } from "@/components/terminal/segmented-control";
+import { UsHours } from "@/components/terminal/us-hours";
 import { useSessionHistory } from "@/hooks/use-session-history";
 import { changeTone, formatSignedPercent } from "@/lib/format";
 import {
   calcSessionStats,
   MARKET_SESSIONS,
   SESSION_KEYS,
+  US_PHASES,
   type MarketSessionVisibility,
   type SessionStats,
+  type UsPhase,
 } from "@/lib/market-sessions";
-import type { Asset } from "@/lib/types";
+import type { Asset, PriceSource } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const RECENT_BARS = 20;
@@ -38,26 +42,50 @@ function MoveBars({ moves }: { moves: SessionStats["moves"] }) {
   );
 }
 
-export function SessionPanel({ asset, visibility }: { asset: Asset; visibility: MarketSessionVisibility }) {
+interface SessionPanelProps {
+  source: PriceSource;
+  asset: Asset;
+  visibility: MarketSessionVisibility;
+}
+
+export function SessionPanel({ source, asset, visibility }: SessionPanelProps) {
   const { t } = useI18n();
+  const [phase, setPhase] = useState<UsPhase>("regular");
   const keys = SESSION_KEYS.filter((key) => visibility[key]);
-  const { candles, failed } = useSessionHistory(asset, keys.length > 0);
+  const { candles, failed } = useSessionHistory(source, asset, keys.length > 0);
   const stats = useMemo(
-    () => (candles ? SESSION_KEYS.map((key) => calcSessionStats(candles, key)) : []),
-    [candles],
+    () =>
+      candles
+        ? SESSION_KEYS.map((key) => ({ key, ...calcSessionStats(candles, key, key === "nasdaq" ? phase : "regular") }))
+        : [],
+    [candles, phase],
   );
 
   if (keys.length === 0 || !candles) {
     const message = keys.length === 0 ? "session.enable" : failed ? "session.failed" : "session.loading";
-    return <p className="p-4 text-xs text-muted">{t(message)}</p>;
+    return (
+      <>
+        <UsHours />
+        <p className="p-4 text-xs text-muted">{t(message)}</p>
+      </>
+    );
   }
 
   return (
     <>
+      <UsHours />
       {stats
-        .filter((item) => visibility[item.session])
+        .filter((item) => visibility[item.key])
         .map((item) => (
-          <PanelSection key={item.session} title={MARKET_SESSIONS[item.session].label} hint={t("session.samples", { count: item.total })}>
+          <PanelSection key={item.key} title={MARKET_SESSIONS[item.key].label} hint={t("session.samples", { count: item.total })}>
+            {item.key === "nasdaq" && (
+              <SegmentedControl
+                className="mb-3"
+                options={US_PHASES.map((value) => ({ value, label: t(`session.${value}`) }))}
+                value={phase}
+                onChange={setPhase}
+              />
+            )}
             {item.total > 0 && (
               <>
                 <MoveBars moves={item.moves} />

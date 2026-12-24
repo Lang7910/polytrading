@@ -1,5 +1,7 @@
 import { after, NextResponse } from "next/server";
 import { ASSETS } from "@/lib/constants";
+import { createFeedCache } from "@/lib/feed-cache";
+import { feedResponse } from "@/lib/feed-response";
 import { classifySeries, parseEvent, seriesSlugs, type GammaEvent, type GammaSeries } from "@/lib/gamma";
 import type { Asset, Cadence, EventKind, PredictionEvent, PredictionFeed } from "@/lib/types";
 
@@ -24,8 +26,6 @@ interface Series {
 
 const seriesCache = new Map<Asset, { at: number; series: Series[] }>();
 const eventCache = new Map<string, PredictionEvent[]>();
-const feedCache = new Map<Asset, PredictionFeed>();
-const inFlight = new Map<Asset, Promise<PredictionFeed>>();
 
 async function gamma<T>(path: string): Promise<T[]> {
   const response = await fetch(`${GAMMA_URL}${path}`, { cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
@@ -84,23 +84,18 @@ async function loadEvents(series: Series): Promise<{ ok: boolean; events: Predic
   }
 }
 
-function refresh(asset: Asset): Promise<PredictionFeed> {
-  const running = inFlight.get(asset);
-  if (running) return running;
-  const request = (async () => {
+const feeds = createFeedCache<Asset, PredictionFeed>(
+  async (asset) => {
     const results = await Promise.all((await loadSeries(asset)).map(loadEvents));
     if (!results.some((result) => result.ok)) throw new Error("Gamma is unreachable");
-    const feed: PredictionFeed = {
+    return {
       asset,
       events: results.flatMap((result) => result.events).sort((a, b) => a.endTime - b.endTime),
       fetchedAt: Date.now(),
     };
-    feedCache.set(asset, feed);
-    return feed;
-  })().finally(() => inFlight.delete(asset));
-  inFlight.set(asset, request);
-  return request;
-}
+  },
+  { freshMs: FRESH_MS, staleMs: STALE_MS },
+);
 
 export async function GET(request: Request) {
   const asset = new URL(request.url).searchParams.get("asset")?.toUpperCase() as Asset;
@@ -111,15 +106,8 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "gamma_disabled" }, { status: 503 });
   }
 
-  const cached = feedCache.get(asset);
-  const age = cached ? Date.now() - cached.fetchedAt : Infinity;
-  if (cached && age < STALE_MS) {
-    if (age >= FRESH_MS) after(() => refresh(asset).catch(() => undefined));
-    return NextResponse.json(cached);
-  }
-
   try {
-    return NextResponse.json(await refresh(asset));
+    return feedResponse(request, await feeds.get(asset, after));
   } catch (error) {
     const message = error instanceof Error ? error.message : "Gamma is unreachable";
     return NextResponse.json({ error: message }, { status: 502 });

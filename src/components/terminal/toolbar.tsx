@@ -1,6 +1,7 @@
 "use client";
 
 import { ChevronsRight, Plus, Trash2 } from "lucide-react";
+import { Fragment } from "react";
 import { useI18n } from "@/components/i18n-provider";
 import {
   clampPeriod,
@@ -13,8 +14,11 @@ import {
 } from "@/components/terminal/settings";
 import { Button } from "@/components/ui/button";
 import { Menu, MenuToggle } from "@/components/ui/menu";
+import { useNow } from "@/hooks/use-now";
 import { TIMEFRAMES } from "@/lib/constants";
-import { MARKET_SESSIONS, SESSION_KEYS } from "@/lib/market-sessions";
+import { formatClock } from "@/lib/format";
+import { EXCHANGE_NAMES, EXCHANGES, parseSource, PRODUCTS } from "@/lib/market-data";
+import { MARKET_SESSIONS, regularHours, SESSION_KEYS, type MarketSessionKey } from "@/lib/market-sessions";
 import type { ChartIndicators, MAType, MovingAverageConfig } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -88,7 +92,9 @@ function AverageRow({
 
 export function Toolbar({ settings, onChange, onResetView }: ToolbarProps) {
   const { t } = useI18n();
-  const { indicators, layers, sessionVisibility, timeframe } = settings;
+  const now = useNow(60_000);
+  const { indicators, layers, sessionVisibility, source, timeframe } = settings;
+  const [exchange, product] = parseSource(source);
   const { movingAverages } = indicators;
 
   const setIndicators = (patch: Partial<ChartIndicators>) =>
@@ -98,6 +104,11 @@ export function Toolbar({ settings, onChange, onResetView }: ToolbarProps) {
       ...previous,
       indicators: { ...previous.indicators, movingAverages: update(previous.indicators.movingAverages) },
     }));
+
+  const sessionHours = (key: MarketSessionKey) => {
+    const { open, close } = regularHours(key, now);
+    return t("session.localHours", { hours: `${formatClock(open)}–${formatClock(close)}` });
+  };
 
   return (
     <div className="relative flex shrink-0 flex-wrap items-center gap-1 border-b px-3 py-1.5">
@@ -117,6 +128,31 @@ export function Toolbar({ settings, onChange, onResetView }: ToolbarProps) {
           </button>
         ))}
       </div>
+
+      <Menu label={`${EXCHANGE_NAMES[exchange]} ${t(`product.${product}`)}`} count={0}>
+        <div role="group" aria-label={t("terminal.source")} className="grid grid-cols-[1fr_auto_auto] items-center gap-1 px-2 py-1 text-xs">
+          {EXCHANGES.map((item) => (
+            <Fragment key={item}>
+              <span className="text-body">{EXCHANGE_NAMES[item]}</span>
+              {PRODUCTS.map((kind) => (
+                <button
+                  key={kind}
+                  type="button"
+                  aria-pressed={item === exchange && kind === product}
+                  onClick={() => onChange((previous) => ({ ...previous, source: `${item}-${kind}` }))}
+                  className={cn(
+                    "h-7 rounded px-3",
+                    item === exchange && kind === product ? "bg-forecast/15 font-medium text-forecast" : "text-muted hover:bg-raised hover:text-bright",
+                  )}
+                >
+                  {t(`product.${kind}`)}
+                </button>
+              ))}
+            </Fragment>
+          ))}
+        </div>
+        <p className="mt-1 border-t px-2 pt-2 text-[11px] leading-4 text-muted">{t("terminal.sourceHint")}</p>
+      </Menu>
 
       <Menu label={t("terminal.movingAverages")} count={countTrue(movingAverages.map((average) => average.enabled))}>
         <div className="text-xs">
@@ -197,6 +233,7 @@ export function Toolbar({ settings, onChange, onResetView }: ToolbarProps) {
           <MenuToggle
             key={key}
             label={MARKET_SESSIONS[key].label}
+            hint={sessionHours(key)}
             color={MARKET_SESSIONS[key].color}
             checked={sessionVisibility[key]}
             onChange={(checked) =>

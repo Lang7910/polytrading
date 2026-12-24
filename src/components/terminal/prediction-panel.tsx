@@ -8,6 +8,7 @@ import { SettlementList } from "@/components/terminal/settlement-list";
 import { TouchList } from "@/components/terminal/touch-list";
 import { useNow } from "@/hooks/use-now";
 import type { Expiry } from "@/lib/implied";
+import type { Smile } from "@/lib/options";
 import type { Asset, PredictionEvent, Timeframe } from "@/lib/types";
 
 /** Remembered as an id, since the events themselves are replaced on every refresh. */
@@ -17,6 +18,7 @@ interface PredictionPanelProps {
   asset: Asset;
   timeframe: Timeframe;
   spot: number | null;
+  surface: Smile[] | null;
   events: PredictionEvent[];
   expiries: Expiry[];
   hits: PredictionEvent[];
@@ -24,7 +26,7 @@ interface PredictionPanelProps {
   onChoose: (choice: Choice) => void;
 }
 
-export function PredictionPanel({ asset, timeframe, spot, events, expiries, hits, selection, onChoose }: PredictionPanelProps) {
+export function PredictionPanel({ asset, timeframe, spot, surface, events, expiries, hits, selection, onChoose }: PredictionPanelProps) {
   const { t } = useI18n();
   // Countdowns tick here, so that a passing second does not re-render the chart.
   const now = useNow(1000);
@@ -41,6 +43,7 @@ export function PredictionPanel({ asset, timeframe, spot, events, expiries, hits
           <SettlementList
             expiries={expiries}
             spot={spot}
+            surface={surface}
             now={now}
             selected={selection?.type === "expiry" ? selectionEndTime(selection) : null}
             onSelect={(endTime) => onChoose({ type: "expiry", endTime })}
