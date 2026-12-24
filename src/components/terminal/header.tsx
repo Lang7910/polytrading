@@ -1,7 +1,6 @@
 "use client";
 
 import { CandlestickChart } from "lucide-react";
-import { AuthControls } from "@/components/auth-controls";
 import { useI18n } from "@/components/i18n-provider";
 import { LanguageToggle } from "@/components/language-toggle";
 import { useTickers } from "@/hooks/use-tickers";
@@ -82,7 +81,6 @@ export function Header({ source, asset, feeds, onAssetChange }: HeaderProps) {
           </span>
         ))}
         <LanguageToggle />
-        <AuthControls />
       </div>
     </header>
   );
