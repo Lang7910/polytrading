@@ -216,8 +216,8 @@ export function Toolbar({ settings, onChange, onResetView }: ToolbarProps) {
         ))}
       </Menu>
 
-      <Menu label={t("terminal.predictions")} count={countTrue([layers.cone, layers.profile])}>
-        {(["cone", "profile"] as const).map((key) => (
+      <Menu label={t("terminal.predictions")} count={countTrue([layers.cone, layers.profile, layers.odds])}>
+        {(["cone", "profile", "odds"] as const).map((key) => (
           <MenuToggle
             key={key}
             label={t(`layer.${key}`)}

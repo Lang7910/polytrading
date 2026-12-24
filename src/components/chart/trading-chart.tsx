@@ -43,6 +43,8 @@ interface TradingChartProps {
   timeframe: Timeframe;
   candles: KlinePoint[];
   indicators: ChartIndicators;
+  /** A pane of its own below the indicators. */
+  odds: LineSpec | null;
   sessions: MarketSessionVisibility;
   cone: ImpliedBands[];
   selection: Selection | null;
@@ -215,6 +217,7 @@ export const TradingChart = memo(function TradingChart({
   timeframe,
   candles,
   indicators,
+  odds,
   sessions,
   cone,
   selection,
@@ -236,7 +239,8 @@ export const TradingChart = memo(function TradingChart({
   const last = candles.at(-1);
   const lastIndex = candles.length - 1;
 
-  const { lines, signals } = useMemo(() => buildLineSpecs(candles, indicators), [candles, indicators]);
+  const { lines: indicatorLines, signals } = useMemo(() => buildLineSpecs(candles, indicators), [candles, indicators]);
+  const lines = useMemo(() => (odds ? [...indicatorLines, odds] : indicatorLines), [indicatorLines, odds]);
 
   const futureBars = useMemo(() => {
     if (!last) return 0;

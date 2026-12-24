@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { buildOddsSpec } from "@/components/chart/line-specs";
 import type { Selection } from "@/components/chart/profile";
 import { TradingChart } from "@/components/chart/trading-chart";
 import { useI18n } from "@/components/i18n-provider";
 import { OptionsPanel } from "@/components/options/options-panel";
 import { VENUE_LABELS } from "@/components/options/venues";
+import { ReviewPanel } from "@/components/review/review-panel";
 import { toDirectionalRows } from "@/components/terminal/directional-table";
 import { Header, type FeedStatus } from "@/components/terminal/header";
 import { PredictionPanel, type Choice } from "@/components/terminal/prediction-panel";
@@ -15,6 +17,7 @@ import { Toolbar } from "@/components/terminal/toolbar";
 import { useKlines } from "@/hooks/use-klines";
 import { useLiveQuotes } from "@/hooks/use-live-quotes";
 import { useNow } from "@/hooks/use-now";
+import { useOddsHistory } from "@/hooks/use-odds-history";
 import { useOptions } from "@/hooks/use-options";
 import { usePredictions } from "@/hooks/use-predictions";
 import { TIMEFRAME_SECONDS } from "@/lib/constants";
@@ -22,6 +25,7 @@ import { formatPrice } from "@/lib/format";
 import { toExpiries, type Expiry, type ImpliedBands } from "@/lib/implied";
 import { EXCHANGE_NAMES, parseSource } from "@/lib/market-data";
 import { buildSurface, expiryOpenInterest, sliceAt, sliceBands, type OptionExpiry, type OptionFeed, type Smile } from "@/lib/options";
+import { cadenceOf, CADENCE_SECONDS } from "@/lib/odds-history";
 import { applyQuotes } from "@/lib/quotes";
 import type { PredictionEvent, Timeframe } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -77,7 +81,7 @@ function optionBands(surface: Smile[], spot: number, now: number): ImpliedBands[
   });
 }
 
-const TABS = ["predictions", "options", "sessions"] as const;
+const TABS = ["predictions", "options", "review", "sessions"] as const;
 
 function selectionTokens(selection: Selection | null) {
   if (!selection || selection.type === "option") return [];
@@ -91,7 +95,7 @@ export function Terminal() {
   const [choice, setChoice] = useState<Choice | null>(null);
   const [optionChoice, setOptionChoice] = useState<number | null>(null);
   const [tab, setTab] = useState<(typeof TABS)[number]>("predictions");
-  /** Whose view of the future the chart draws: that of the forecasting tab opened last. */
+  /** Whose view of the future the chart draws: that of the forecasting tab opened last. The review shows Polymarket's. */
   const [forecast, setForecast] = useState<"predictions" | "options">("predictions");
   const [resetSignal, setResetSignal] = useState(0);
   const { source, asset, timeframe } = settings;
@@ -140,6 +144,22 @@ export function Terminal() {
       forecast === "predictions" ? expiries.flatMap((expiry) => expiry.bands ?? []) : surface && spot ? optionBands(surface, spot, now) : [];
     return toCone(bands, timeframe, now);
   }, [expiries, forecast, now, spot, surface, timeframe]);
+
+  const cadence = cadenceOf(timeframe);
+  const review = useOddsHistory(source, asset, cadence, tab === "review");
+  const directional = useMemo(
+    () => toDirectionalRows(events, now).find((row) => row.cadence === cadence) ?? null,
+    [cadence, events, now],
+  );
+  const firstTime = candles[0]?.time;
+  const odds = useMemo(() => {
+    if (tab !== "review" || !settings.layers.odds || !review.records || firstTime === undefined) return null;
+    const upcoming = (directional?.following ?? []).map((event) => ({
+      start: event.endTime / 1000 - CADENCE_SECONDS[cadence],
+      odds: event.markets[0].yes,
+    }));
+    return buildOddsSpec(review.records, upcoming, { first: firstTime, interval: TIMEFRAME_SECONDS[timeframe] }, t("chart.lean"));
+  }, [cadence, directional, firstTime, review.records, settings.layers.odds, t, tab, timeframe]);
 
   const quoteDetail = { live: "status.live", connecting: "status.connecting", offline: "status.polling" } as const;
   const updated = (at: number | null | undefined) =>
@@ -202,6 +222,7 @@ export function Terminal() {
               timeframe={timeframe}
               candles={candles}
               indicators={settings.indicators}
+              odds={odds}
               sessions={settings.sessionVisibility}
               cone={cone}
               selection={chartSelection}
@@ -227,7 +248,8 @@ export function Terminal() {
                 aria-selected={tab === key}
                 onClick={() => {
                   setTab(key);
-                  if (key !== "sessions") setForecast(key);
+                  if (key === "options") setForecast(key);
+                  else if (key !== "sessions") setForecast("predictions");
                 }}
                 className={cn(
                   "relative h-11 px-2.5 text-[13px]",
@@ -244,6 +266,25 @@ export function Terminal() {
           <div className="lg:min-h-0 lg:flex-1 lg:overflow-y-auto" role="tabpanel">
             {tab === "sessions" ? (
               <SessionPanel source={source} asset={asset} visibility={settings.sessionVisibility} />
+            ) : tab === "review" ? (
+              review.records && review.records.length > 0 ? (
+                <ReviewPanel
+                  key={`${asset}-${cadence}`}
+                  cadence={cadence}
+                  records={review.records}
+                  progress={review.progress}
+                  row={directional}
+                  spot={spot}
+                />
+              ) : (
+                <p className="p-4 text-xs leading-5 text-muted">
+                  {review.error
+                    ? `${t("review.error")} (${review.error})`
+                    : review.records && !review.progress
+                      ? t("review.empty", { asset, cadence })
+                      : t("review.loading")}
+                </p>
+              )
             ) : tab === "options" ? (
               options.feed && surface && options.feed.expiries.length > 0 ? (
                 <OptionsPanel

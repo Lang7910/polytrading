@@ -44,7 +44,7 @@ const DEFAULTS: TerminalSettings = {
     volume: { enabled: true },
   },
   sessionVisibility: { nasdaq: true, london: false, tokyo: false, hongKong: false },
-  layers: { cone: true, profile: true },
+  layers: { cone: true, profile: true, odds: true },
 };
 
 type Unknown<T> = { [K in keyof T]?: unknown };

@@ -2,57 +2,16 @@ import { after, NextResponse } from "next/server";
 import { ASSETS } from "@/lib/constants";
 import { createFeedCache } from "@/lib/feed-cache";
 import { feedResponse } from "@/lib/feed-response";
-import { classifySeries, parseEvent, seriesSlugs, type GammaEvent, type GammaSeries } from "@/lib/gamma";
-import type { Asset, Cadence, EventKind, PredictionEvent, PredictionFeed } from "@/lib/types";
+import { parseEvent, type GammaEvent } from "@/lib/gamma";
+import { gamma, isGammaEnabled, loadSeries, type Series } from "@/lib/gamma-client";
+import type { Asset, PredictionEvent, PredictionFeed } from "@/lib/types";
 
-const GAMMA_URL = (process.env.NEXT_PUBLIC_POLYMARKET_GAMMA_URL || "https://gamma-api.polymarket.com")
-  .replace(/[`'"]/g, "")
-  .trim()
-  .replace(/\/+$/, "");
-
-const TIMEOUT_MS = 12_000;
 /** Younger than this is served as is. */
 const FRESH_MS = 10_000;
 /** Younger than this is served immediately while a refresh runs behind it. */
 const STALE_MS = 2 * 60_000;
-/** Series are created a few times a year. */
-const SERIES_TTL_MS = 6 * 60 * 60_000;
 
-interface Series {
-  id: string;
-  kind: EventKind;
-  cadence: Cadence;
-}
-
-const seriesCache = new Map<Asset, { at: number; series: Series[] }>();
 const eventCache = new Map<string, PredictionEvent[]>();
-
-async function gamma<T>(path: string): Promise<T[]> {
-  const response = await fetch(`${GAMMA_URL}${path}`, { cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
-  if (!response.ok) throw new Error(`Gamma responded ${response.status}`);
-  const payload: unknown = await response.json();
-  if (!Array.isArray(payload)) throw new Error("Gamma returned an unexpected payload");
-  return payload as T[];
-}
-
-async function loadSeries(asset: Asset): Promise<Series[]> {
-  const cached = seriesCache.get(asset);
-  if (cached && Date.now() - cached.at < SERIES_TTL_MS) return cached.series;
-  const query = seriesSlugs(asset).map((slug) => `slug=${slug}`).join("&");
-  try {
-    const payload = await gamma<GammaSeries>(`/series?${query}&exclude_events=true&limit=100`);
-    const series = payload.flatMap((item) => {
-      const type = classifySeries(item.slug ?? "");
-      return type && item.id !== undefined ? [{ id: String(item.id), ...type }] : [];
-    });
-    if (series.length === 0) throw new Error("Gamma listed no series");
-    seriesCache.set(asset, { at: Date.now(), series });
-    return series;
-  } catch (error) {
-    if (cached) return cached.series;
-    throw error;
-  }
-}
 
 /** Enough upcoming events for the panel and the cone, and no more: each one is ~40 kB upstream. */
 function eventLimit({ kind, cadence }: Series) {
@@ -102,7 +61,7 @@ export async function GET(request: Request) {
   if (!ASSETS.includes(asset)) {
     return NextResponse.json({ error: "unknown_asset" }, { status: 400 });
   }
-  if (process.env.NEXT_PUBLIC_ENABLE_GAMMA === "false") {
+  if (!isGammaEnabled) {
     return NextResponse.json({ error: "gamma_disabled" }, { status: 503 });
   }
 

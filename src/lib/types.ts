@@ -110,4 +110,6 @@ export interface ForecastLayers {
   cone: boolean;
   /** Probabilities of the selected event, drawn at its expiry. */
   profile: boolean;
+  /** Which way the up/down odds leaned before each candle, in a pane below; drawn with the review panel. */
+  odds: boolean;
 }

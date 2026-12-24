@@ -13,6 +13,7 @@ export interface GammaMarket {
   volume24hr?: number;
   active?: boolean;
   closed?: boolean;
+  endDate?: string;
 }
 
 export interface GammaEvent {
@@ -154,6 +155,16 @@ function levelKey(market: PredictionMarket) {
 
 function sortValue(market: PredictionMarket) {
   return market.strike ?? market.low ?? (market.high !== undefined ? market.high - 1e-9 : 0);
+}
+
+/** The token that pays when a directional window closes higher, and when that window runs. */
+export function parseWindow(event: GammaEvent): { start: number; end: number; token: string } | null {
+  const market = event.markets?.[0];
+  const start = Date.parse(market?.eventStartTime ?? event.startTime ?? "") / 1000;
+  const end = Date.parse(market?.endDate ?? event.endDate ?? "") / 1000;
+  const up = parseList(market?.outcomes).findIndex((item) => /^(up|yes)$/i.test(item));
+  const token = parseList(market?.clobTokenIds)[up];
+  return token && end > start ? { start, end, token } : null;
 }
 
 export function parseEvent(
