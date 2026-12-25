@@ -114,4 +114,6 @@ export interface ForecastLayers {
   odds: boolean;
   /** How far each hour moved and is expected to move, in a pane below; drawn with the storm panel. */
   storm: boolean;
+  /** What followed similar stretches of the past, drawn after the last candle in place of the cone. */
+  replay: boolean;
 }

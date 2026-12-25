@@ -92,6 +92,14 @@ export function formatClock(ms: number) {
   return [date.getHours(), date.getMinutes()].map((value) => String(value).padStart(2, "0")).join(":");
 }
 
+/** "2026/12/25" in the viewer's own timezone. */
+export function formatDay(ms: number) {
+  const date = new Date(ms);
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+    .map((value) => String(value).padStart(2, "0"))
+    .join("/");
+}
+
 /** "12/25 01:00" in the viewer's own timezone. */
 export function formatDateTime(ms: number) {
   const date = new Date(ms);

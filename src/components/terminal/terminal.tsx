@@ -1,12 +1,15 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { ArenaPanel } from "@/components/arena/arena-panel";
 import { buildOddsSpec, buildStormSpecs } from "@/components/chart/line-specs";
 import type { Selection } from "@/components/chart/profile";
+import type { ReplayOverlay } from "@/components/chart/replay-overlay";
 import { TradingChart } from "@/components/chart/trading-chart";
 import { useI18n } from "@/components/i18n-provider";
 import { OptionsPanel } from "@/components/options/options-panel";
 import { VENUE_LABELS } from "@/components/options/venues";
+import { ReplayPanel } from "@/components/replay/replay-panel";
 import { ReviewPanel } from "@/components/review/review-panel";
 import { StormPanel } from "@/components/storm/storm-panel";
 import { toDirectionalRows } from "@/components/terminal/directional-table";
@@ -15,13 +18,16 @@ import { PredictionPanel, type Choice } from "@/components/terminal/prediction-p
 import { SessionPanel } from "@/components/terminal/session-panel";
 import { readSettings, writeSettings } from "@/components/terminal/settings";
 import { Toolbar } from "@/components/terminal/toolbar";
+import { useArena } from "@/hooks/use-arena";
 import { useKlines } from "@/hooks/use-klines";
 import { useLiveQuotes } from "@/hooks/use-live-quotes";
 import { useNow } from "@/hooks/use-now";
 import { useOddsHistory } from "@/hooks/use-odds-history";
 import { useOptions } from "@/hooks/use-options";
 import { usePredictions } from "@/hooks/use-predictions";
+import { useReplay } from "@/hooks/use-replay";
 import { useStorm } from "@/hooks/use-storm";
+import { arenaCadence } from "@/lib/arena";
 import { TIMEFRAME_SECONDS } from "@/lib/constants";
 import { formatPrice } from "@/lib/format";
 import { toExpiries, type Expiry, type ImpliedBands } from "@/lib/implied";
@@ -84,7 +90,7 @@ function optionBands(surface: Smile[], spot: number, now: number): ImpliedBands[
   });
 }
 
-const TABS = ["predictions", "options", "storm", "review", "sessions"] as const;
+const TABS = ["predictions", "options", "storm", "replay", "arena", "review", "sessions"] as const;
 
 function selectionTokens(selection: Selection | null) {
   if (!selection || selection.type === "option") return [];
@@ -98,8 +104,9 @@ export function Terminal() {
   const [choice, setChoice] = useState<Choice | null>(null);
   const [optionChoice, setOptionChoice] = useState<number | null>(null);
   const [tab, setTab] = useState<(typeof TABS)[number]>("predictions");
-  /** Whose view of the future the chart draws: that of the market tab opened last. The review shows Polymarket's. */
-  const [forecast, setForecast] = useState<"predictions" | "options">("predictions");
+  /** Whose view of the future the chart draws: that of the tab opened last that has one. The review shows Polymarket's. */
+  const [forecast, setForecast] = useState<"predictions" | "options" | "replay">("predictions");
+  const [focusedGhost, setFocusedGhost] = useState<number | null>(null);
   const [resetSignal, setResetSignal] = useState(0);
   const { source, asset, timeframe } = settings;
 
@@ -139,10 +146,12 @@ export function Terminal() {
   const surface = useMemo(() => options.feed && buildSurface(options.feed, now), [now, options.feed]);
   const optionExpiry = useMemo(() => resolveOptionExpiry(options.feed, optionChoice, now), [now, optionChoice, options.feed]);
   const chartSelection = useMemo<Selection | null>(
-    () => (forecast === "predictions" ? selection : optionExpiry && { type: "option", expiry: optionExpiry }),
+    () =>
+      forecast === "replay" ? null : forecast === "predictions" ? selection : optionExpiry && { type: "option", expiry: optionExpiry },
     [forecast, optionExpiry, selection],
   );
   const cone = useMemo(() => {
+    if (forecast === "replay") return [];
     const bands =
       forecast === "predictions" ? expiries.flatMap((expiry) => expiry.bands ?? []) : surface && spot ? optionBands(surface, spot, now) : [];
     return toCone(bands, timeframe, now);
@@ -171,6 +180,14 @@ export function Terminal() {
     const until = storm.hours[0].start + CONE_HORIZON_MS[timeframe] / 1000;
     return buildStormSpecs(storm.past, storm.hours, { first: firstTime, until }, { actual: t("chart.stormActual"), forecast: t("chart.stormForecast") });
   }, [firstTime, settings.layers.storm, storm, t, tab, timeframe]);
+
+  const { replay, isComplete, error: replayError, isShort: isReplayShort } = useReplay(source, asset, timeframe, forecast === "replay");
+  const replayOverlay = useMemo<ReplayOverlay | null>(
+    () => (replay && settings.layers.replay ? { from: replay.from, price: replay.price, ghosts: replay.ghosts, focused: focusedGhost } : null),
+    [focusedGhost, replay, settings.layers.replay],
+  );
+  const rounds = arenaCadence(timeframe);
+  const contest = useArena(source, asset, rounds, tab === "arena");
 
   const dayVolatility = useMemo(() => {
     if (!isMeasured(asset) || !surface?.length) return null;
@@ -243,6 +260,7 @@ export function Terminal() {
               sessions={settings.sessionVisibility}
               cone={cone}
               selection={chartSelection}
+              replay={replayOverlay}
               layers={settings.layers}
               resetSignal={resetSignal}
               onReachStart={loadOlder}
@@ -256,7 +274,7 @@ export function Terminal() {
         </main>
 
         <aside className="flex shrink-0 flex-col border-t bg-panel lg:min-h-0 lg:w-[372px] lg:border-l lg:border-t-0">
-          <div role="tablist" className="flex shrink-0 border-b px-2">
+          <div role="tablist" className="no-scrollbar flex shrink-0 overflow-x-auto border-b px-2">
             {TABS.map((key) => (
               <button
                 key={key}
@@ -265,11 +283,12 @@ export function Terminal() {
                 aria-selected={tab === key}
                 onClick={() => {
                   setTab(key);
-                  if (key === "options") setForecast(key);
+                  setFocusedGhost(null);
+                  if (key === "options" || key === "replay") setForecast(key);
                   else if (key === "predictions" || key === "review") setForecast("predictions");
                 }}
                 className={cn(
-                  "relative h-11 px-2 text-[13px]",
+                  "relative h-11 shrink-0 px-2 text-[13px]",
                   tab === key
                     ? "font-semibold text-bright after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:bg-forecast"
                     : "text-muted hover:text-bright",
@@ -289,6 +308,29 @@ export function Terminal() {
               ) : (
                 <p className="p-4 text-xs text-muted">
                   {stormError ? `${t("storm.error")} (${stormError})` : t(isStormShort ? "storm.short" : "storm.loading")}
+                </p>
+              )
+            ) : tab === "replay" ? (
+              replay ? (
+                <ReplayPanel key={`${source}:${asset}-${timeframe}`} replay={replay} timeframe={timeframe} isComplete={isComplete} onFocus={setFocusedGhost} />
+              ) : (
+                <p className="p-4 text-xs text-muted">
+                  {replayError ? `${t("storm.error")} (${replayError})` : t(isReplayShort ? "replay.short" : "replay.loading")}
+                </p>
+              )
+            ) : tab === "arena" ? (
+              contest.arena ? (
+                <ArenaPanel
+                  key={`${asset}-${rounds}`}
+                  arena={contest.arena}
+                  cadence={rounds}
+                  timeframe={timeframe}
+                  spot={spot}
+                  odds={contest.odds}
+                />
+              ) : (
+                <p className="p-4 text-xs text-muted">
+                  {contest.error ? `${t("storm.error")} (${contest.error})` : t(contest.isShort ? "replay.short" : "arena.loading")}
                 </p>
               )
             ) : tab === "review" ? (

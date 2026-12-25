@@ -9,6 +9,7 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"src/**/*.test.ts\"",
+    "train:arena": "node scripts/train-arena.ts",
     "train:storm": "node scripts/train-storm.ts"
   },
   "dependencies": {

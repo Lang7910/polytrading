@@ -21,6 +21,7 @@ import { ChartLegend } from "@/components/chart/chart-legend";
 import { ForecastPrimitive } from "@/components/chart/forecast";
 import { buildLineSpecs, type LineSpec, type PaneGroup } from "@/components/chart/line-specs";
 import { selectionEndTime, toProfile, type Selection } from "@/components/chart/profile";
+import { ReplayPrimitive, type ReplayOverlay } from "@/components/chart/replay-overlay";
 import { createSeriesSync, type AnySeries } from "@/components/chart/series-sync";
 import { SessionBandsPrimitive } from "@/components/chart/session-bands";
 import { useI18n } from "@/components/i18n-provider";
@@ -48,6 +49,7 @@ interface TradingChartProps {
   sessions: MarketSessionVisibility;
   cone: ImpliedBands[];
   selection: Selection | null;
+  replay: ReplayOverlay | null;
   layers: ForecastLayers;
   /** Increment to return to the latest candles. */
   resetSignal: number;
@@ -103,6 +105,7 @@ interface ChartHandle {
   lines: Map<string, { series: AnySeries; group: PaneGroup }>;
   markers: ISeriesMarkersPluginApi<Time>;
   forecast: ForecastPrimitive;
+  replay: ReplayPrimitive;
   sessions: SessionBandsPrimitive;
   sync: ReturnType<typeof createSeriesSync>;
 }
@@ -146,8 +149,10 @@ function createHandle(container: HTMLElement): ChartHandle {
 
   const sessions = new SessionBandsPrimitive();
   const forecast = new ForecastPrimitive();
+  const replay = new ReplayPrimitive();
   candles.attachPrimitive(sessions);
   candles.attachPrimitive(forecast);
+  candles.attachPrimitive(replay);
 
   return {
     chart,
@@ -157,6 +162,7 @@ function createHandle(container: HTMLElement): ChartHandle {
     lines: new Map(),
     markers: createSeriesMarkers(candles, []),
     forecast,
+    replay,
     sessions,
     sync: createSeriesSync(),
   };
@@ -221,6 +227,7 @@ export const TradingChart = memo(function TradingChart({
   sessions,
   cone,
   selection,
+  replay,
   layers,
   resetSignal,
   onReachStart,
@@ -242,14 +249,16 @@ export const TradingChart = memo(function TradingChart({
   const { lines: indicatorLines, signals } = useMemo(() => buildLineSpecs(candles, indicators), [candles, indicators]);
   const lines = useMemo(() => [...indicatorLines, ...panes], [indicatorLines, panes]);
 
+  const replayEnd = replay && replay.ghosts.length > 0 ? replay.from + replay.ghosts[0].after.length * interval : null;
   const futureBars = useMemo(() => {
     if (!last) return 0;
     const ends = [...(layers.cone ? cone : []).map((bands) => bands.endTime)];
     if (layers.profile && selection) ends.push(selectionEndTime(selection));
     for (const { data } of panes) if (data.length > 0) ends.push(Number(data[data.length - 1].time) * 1000);
+    if (replayEnd !== null) ends.push(replayEnd * 1000);
     if (ends.length === 0) return 0;
     return Math.max(0, Math.min(MAX_FUTURE_BARS, Math.ceil((Math.max(...ends) / 1000 - last.time) / interval) + 1));
-  }, [cone, interval, last, layers.cone, layers.profile, panes, selection]);
+  }, [cone, interval, last, layers.cone, layers.profile, panes, replayEnd, selection]);
 
   // Read by chart callbacks, which outlive the render that created them.
   const latest = useRef({ chartKey, storageKey, lastIndex, onReachStart, timeOffset, viewKey: "", isDefaultView: false });
@@ -415,6 +424,12 @@ export const TradingChart = memo(function TradingChart({
         : null,
     );
   }, [cone, interval, last, lastIndex, layers.cone, layers.profile, selection]);
+
+  useEffect(() => {
+    handleRef.current?.replay.update(
+      lastTime === undefined || !replay ? null : { ...replay, anchor: { index: lastIndex, time: lastTime, interval } },
+    );
+  }, [interval, lastIndex, lastTime, replay]);
 
   // Each symbol and timeframe opens on the view it was left with, or on a default one. The default keeps
   // adjusting to the forecast, which may arrive after the candles, until the user moves the chart.

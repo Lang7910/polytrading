@@ -22,13 +22,23 @@ const LEAD_WINDOWS = 24;
 // Defined out here because SWR restarts its timer whenever it is given a new function.
 const refreshInterval = (history?: OddsHistory) => (history?.isComplete ? 30_000 : 3_000);
 
-/** Past odds of the up/down markets joined with what price did, or null until both have arrived. */
-export function useOddsHistory(source: PriceSource, asset: Asset, cadence: DirectionalCadence, enabled: boolean) {
-  const odds = useSWR<OddsHistory, Error>(
+/** Past odds of the up/down markets. The server reads them bit by bit, newest first. */
+export function useOdds(asset: Asset, cadence: DirectionalCadence, enabled: boolean) {
+  const { data, error } = useSWR<OddsHistory, Error>(
     enabled ? `/api/polymarket/history?asset=${asset}&cadence=${cadence}` : null,
     fetchFeed,
     { refreshInterval, dedupingInterval: 2_000, errorRetryInterval: 10_000 },
   );
+  return {
+    records: data?.records ?? null,
+    progress: data && !data.isComplete ? { done: data.records.length, total: data.expected } : null,
+    error: error?.message ?? null,
+  };
+}
+
+/** Past odds of the up/down markets joined with what price did, or null until both have arrived. */
+export function useOddsHistory(source: PriceSource, asset: Asset, cadence: DirectionalCadence, enabled: boolean) {
+  const odds = useOdds(asset, cadence, enabled);
 
   const seconds = CADENCE_SECONDS[cadence];
   const timeframe = CANDLES[cadence];
@@ -40,12 +50,12 @@ export function useOddsHistory(source: PriceSource, asset: Asset, cadence: Direc
   );
 
   const records = useMemo(
-    () => (odds.data && prices.data ? priceRecords(odds.data.records, seconds, prices.data, candleSeconds) : null),
-    [candleSeconds, odds.data, prices.data, seconds],
+    () => (odds.records && prices.data ? priceRecords(odds.records, seconds, prices.data, candleSeconds) : null),
+    [candleSeconds, odds.records, prices.data, seconds],
   );
   return {
     records,
-    progress: odds.data && !odds.data.isComplete ? { done: odds.data.records.length, total: odds.data.expected } : null,
-    error: (odds.error ?? prices.error)?.message ?? null,
+    progress: odds.progress,
+    error: odds.error ?? prices.error?.message ?? null,
   };
 }
