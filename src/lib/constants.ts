@@ -19,3 +19,6 @@ export const COLORS = {
   down: "#ff5d5d",
   forecast: "#34d399",
 } as const;
+
+/** One hue from dim to bright: how much price is expected to move, from very calm to very rough. */
+export const STORM_COLORS = ["#6b5426", "#8f6d28", "#b9892b", "#e2a832", "#ffcf6b"] as const;

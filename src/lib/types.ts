@@ -112,4 +112,6 @@ export interface ForecastLayers {
   profile: boolean;
   /** Which way the up/down odds leaned before each candle, in a pane below; drawn with the review panel. */
   odds: boolean;
+  /** How far each hour moved and is expected to move, in a pane below; drawn with the storm panel. */
+  storm: boolean;
 }

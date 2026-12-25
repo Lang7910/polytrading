@@ -1,11 +1,12 @@
 import { LineStyle, type UTCTimestamp } from "lightweight-charts";
-import { COLORS } from "@/lib/constants";
+import { COLORS, STORM_COLORS } from "@/lib/constants";
 import { calcDfmaIndicator, type DfmaSignal } from "@/lib/dfma-indicator";
 import { calcBollingerBands, calcMACD, calcMovingAverage, calcRSI, type IndicatorPoint } from "@/lib/indicators";
 import { closedUp, type PricedRecord } from "@/lib/odds-history";
+import type { PastForecast, RangeForecast } from "@/lib/storm";
 import type { ChartIndicators, KlinePoint } from "@/lib/types";
 
-export type PaneGroup = "main" | "rsi" | "macd" | "odds";
+export type PaneGroup = "main" | "rsi" | "macd" | "odds" | "storm";
 
 export interface LineSpec {
   id: string;
@@ -62,6 +63,45 @@ export function buildOddsSpec(
     data: Array.from(data.values()).filter(({ time }) => time >= first).sort((a, b) => a.time - b.time),
     version: `${first}:${records.length}:${records.filter((record) => closedUp(record) !== null).length}:${upcoming.map(({ odds }) => odds).join()}`,
   };
+}
+
+/**
+ * How far each hour travelled next to what had been forecast for it, in percent, and the hours to come.
+ * On shorter candles an hour is drawn on the candle that opens it.
+ */
+export function buildStormSpecs(
+  past: PastForecast[],
+  hours: RangeForecast[],
+  { first, until }: { first: number; until: number },
+  labels: { actual: string; forecast: string },
+): LineSpec[] {
+  const known = past.filter(({ start }) => start >= first);
+  const coming = hours.filter(({ start }) => start < until);
+  const version = `${first}:${until}:${hours[0]?.start}`;
+  const point = (start: number, value: number) => ({ time: start as UTCTimestamp, value: value * 100 });
+  return [
+    {
+      id: "storm-range",
+      group: "storm",
+      kind: "histogram",
+      label: labels.actual,
+      color: "#8b96a5",
+      data: [
+        ...known.map(({ start, actual }) => ({ ...point(start, actual), color: "rgba(139,150,165,0.45)" })),
+        ...coming.map(({ start, expected, tier }) => ({ ...point(start, expected), color: STORM_COLORS[tier - 1] })),
+      ],
+      version,
+    },
+    {
+      id: "storm-forecast",
+      group: "storm",
+      kind: "line",
+      label: labels.forecast,
+      color: STORM_COLORS[3],
+      data: [...known, ...coming].map(({ start, expected }) => point(start, expected)),
+      version,
+    },
+  ];
 }
 
 export function buildLineSpecs(

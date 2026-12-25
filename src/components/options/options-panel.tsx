@@ -1,6 +1,7 @@
 "use client";
 
 import { useI18n } from "@/components/i18n-provider";
+import { Dearness } from "@/components/options/dearness";
 import { OptionChain } from "@/components/options/option-chain";
 import { SmileChart } from "@/components/options/smile-chart";
 import { PanelSection } from "@/components/terminal/panel-section";
@@ -26,6 +27,7 @@ import {
   type OptionFeed,
   type Smile,
 } from "@/lib/options";
+import type { Series } from "@/lib/storm";
 import type { Asset, PriceSource } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -38,6 +40,8 @@ interface OptionsPanelProps {
   spot: number | null;
   feed: OptionFeed;
   surface: Smile[];
+  /** Hourly candles for the volatility forecast, once they have loaded. */
+  series: Series | null;
   selected: OptionExpiry | null;
   onSelect: (endTime: number) => void;
 }
@@ -61,7 +65,7 @@ function Stat({
   );
 }
 
-export function OptionsPanel({ source, asset, spot, feed, surface, selected, onSelect }: OptionsPanelProps) {
+export function OptionsPanel({ source, asset, spot, feed, surface, series, selected, onSelect }: OptionsPanelProps) {
   const { t } = useI18n();
   const now = useNow(15_000);
   const realized = useRealizedVolatility(source, asset);
@@ -100,6 +104,8 @@ export function OptionsPanel({ source, asset, spot, feed, surface, selected, onS
           />
         </dl>
       </PanelSection>
+
+      {series && <Dearness asset={asset} surface={surface} series={series} now={now} />}
 
       <PanelSection title={t("options.expiries")} hint={t("options.expiriesHint")}>
         <div className={cn(COLUMNS, "mb-1 text-right text-[11px] text-muted")}>

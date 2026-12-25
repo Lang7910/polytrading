@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"src/**/*.test.ts\""
+    "test": "node --test \"src/**/*.test.ts\"",
+    "train:storm": "node scripts/train-storm.ts"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.2.4",

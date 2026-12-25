@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { buildOddsSpec } from "@/components/chart/line-specs";
+import { buildOddsSpec, buildStormSpecs } from "@/components/chart/line-specs";
 import type { Selection } from "@/components/chart/profile";
 import { TradingChart } from "@/components/chart/trading-chart";
 import { useI18n } from "@/components/i18n-provider";
 import { OptionsPanel } from "@/components/options/options-panel";
 import { VENUE_LABELS } from "@/components/options/venues";
 import { ReviewPanel } from "@/components/review/review-panel";
+import { StormPanel } from "@/components/storm/storm-panel";
 import { toDirectionalRows } from "@/components/terminal/directional-table";
 import { Header, type FeedStatus } from "@/components/terminal/header";
 import { PredictionPanel, type Choice } from "@/components/terminal/prediction-panel";
@@ -20,11 +21,13 @@ import { useNow } from "@/hooks/use-now";
 import { useOddsHistory } from "@/hooks/use-odds-history";
 import { useOptions } from "@/hooks/use-options";
 import { usePredictions } from "@/hooks/use-predictions";
+import { useStorm } from "@/hooks/use-storm";
 import { TIMEFRAME_SECONDS } from "@/lib/constants";
 import { formatPrice } from "@/lib/format";
 import { toExpiries, type Expiry, type ImpliedBands } from "@/lib/implied";
 import { EXCHANGE_NAMES, parseSource } from "@/lib/market-data";
-import { buildSurface, expiryOpenInterest, sliceAt, sliceBands, type OptionExpiry, type OptionFeed, type Smile } from "@/lib/options";
+import { atmIv, buildSurface, expiryOpenInterest, sliceAt, sliceBands, type OptionExpiry, type OptionFeed, type Smile } from "@/lib/options";
+import { isMeasured } from "@/lib/option-value";
 import { cadenceOf, CADENCE_SECONDS } from "@/lib/odds-history";
 import { applyQuotes } from "@/lib/quotes";
 import type { PredictionEvent, Timeframe } from "@/lib/types";
@@ -81,7 +84,7 @@ function optionBands(surface: Smile[], spot: number, now: number): ImpliedBands[
   });
 }
 
-const TABS = ["predictions", "options", "review", "sessions"] as const;
+const TABS = ["predictions", "options", "storm", "review", "sessions"] as const;
 
 function selectionTokens(selection: Selection | null) {
   if (!selection || selection.type === "option") return [];
@@ -95,7 +98,7 @@ export function Terminal() {
   const [choice, setChoice] = useState<Choice | null>(null);
   const [optionChoice, setOptionChoice] = useState<number | null>(null);
   const [tab, setTab] = useState<(typeof TABS)[number]>("predictions");
-  /** Whose view of the future the chart draws: that of the forecasting tab opened last. The review shows Polymarket's. */
+  /** Whose view of the future the chart draws: that of the market tab opened last. The review shows Polymarket's. */
   const [forecast, setForecast] = useState<"predictions" | "options">("predictions");
   const [resetSignal, setResetSignal] = useState(0);
   const { source, asset, timeframe } = settings;
@@ -153,13 +156,27 @@ export function Terminal() {
   );
   const firstTime = candles[0]?.time;
   const odds = useMemo(() => {
-    if (tab !== "review" || !settings.layers.odds || !review.records || firstTime === undefined) return null;
+    if (tab !== "review" || !settings.layers.odds || !review.records || firstTime === undefined) return [];
     const upcoming = (directional?.following ?? []).map((event) => ({
       start: event.endTime / 1000 - CADENCE_SECONDS[cadence],
       odds: event.markets[0].yes,
     }));
-    return buildOddsSpec(review.records, upcoming, { first: firstTime, interval: TIMEFRAME_SECONDS[timeframe] }, t("chart.lean"));
+    return [buildOddsSpec(review.records, upcoming, { first: firstTime, interval: TIMEFRAME_SECONDS[timeframe] }, t("chart.lean"))];
   }, [cadence, directional, firstTime, review.records, settings.layers.odds, t, tab, timeframe]);
+
+  const { storm, error: stormError, isShort: isStormShort } = useStorm(source, asset, tab === "storm" || tab === "options");
+  const stormLines = useMemo(() => {
+    // Hours cannot be told apart on candles longer than one.
+    if (tab !== "storm" || !settings.layers.storm || !storm || firstTime === undefined || TIMEFRAME_SECONDS[timeframe] > 3600) return [];
+    const until = storm.hours[0].start + CONE_HORIZON_MS[timeframe] / 1000;
+    return buildStormSpecs(storm.past, storm.hours, { first: firstTime, until }, { actual: t("chart.stormActual"), forecast: t("chart.stormForecast") });
+  }, [firstTime, settings.layers.storm, storm, t, tab, timeframe]);
+
+  const dayVolatility = useMemo(() => {
+    if (!isMeasured(asset) || !surface?.length) return null;
+    const slice = sliceAt(surface, surface[0].index, now + 24 * HOUR_MS, now);
+    return slice && !slice.isExtrapolated ? atmIv(slice) : null;
+  }, [asset, now, surface]);
 
   const quoteDetail = { live: "status.live", connecting: "status.connecting", offline: "status.polling" } as const;
   const updated = (at: number | null | undefined) =>
@@ -222,7 +239,7 @@ export function Terminal() {
               timeframe={timeframe}
               candles={candles}
               indicators={settings.indicators}
-              odds={odds}
+              panes={tab === "storm" ? stormLines : odds}
               sessions={settings.sessionVisibility}
               cone={cone}
               selection={chartSelection}
@@ -249,12 +266,12 @@ export function Terminal() {
                 onClick={() => {
                   setTab(key);
                   if (key === "options") setForecast(key);
-                  else if (key !== "sessions") setForecast("predictions");
+                  else if (key === "predictions" || key === "review") setForecast("predictions");
                 }}
                 className={cn(
-                  "relative h-11 px-2.5 text-[13px]",
+                  "relative h-11 px-2 text-[13px]",
                   tab === key
-                    ? "font-semibold text-bright after:absolute after:inset-x-2.5 after:bottom-0 after:h-0.5 after:bg-forecast"
+                    ? "font-semibold text-bright after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:bg-forecast"
                     : "text-muted hover:text-bright",
                 )}
               >
@@ -266,6 +283,14 @@ export function Terminal() {
           <div className="lg:min-h-0 lg:flex-1 lg:overflow-y-auto" role="tabpanel">
             {tab === "sessions" ? (
               <SessionPanel source={source} asset={asset} visibility={settings.sessionVisibility} />
+            ) : tab === "storm" ? (
+              storm ? (
+                <StormPanel key={asset} storm={storm} spot={spot} candles={candles} dayVolatility={dayVolatility} />
+              ) : (
+                <p className="p-4 text-xs text-muted">
+                  {stormError ? `${t("storm.error")} (${stormError})` : t(isStormShort ? "storm.short" : "storm.loading")}
+                </p>
+              )
             ) : tab === "review" ? (
               review.records && review.records.length > 0 ? (
                 <ReviewPanel
@@ -293,6 +318,7 @@ export function Terminal() {
                   spot={spot}
                   feed={options.feed}
                   surface={surface}
+                  series={storm?.series ?? null}
                   selected={optionExpiry}
                   onSelect={setOptionChoice}
                 />

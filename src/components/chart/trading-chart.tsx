@@ -43,8 +43,8 @@ interface TradingChartProps {
   timeframe: Timeframe;
   candles: KlinePoint[];
   indicators: ChartIndicators;
-  /** A pane of its own below the indicators. */
-  odds: LineSpec | null;
+  /** Lines in panes of their own below the indicators. They may reach past the last candle. */
+  panes: LineSpec[];
   sessions: MarketSessionVisibility;
   cone: ImpliedBands[];
   selection: Selection | null;
@@ -217,7 +217,7 @@ export const TradingChart = memo(function TradingChart({
   timeframe,
   candles,
   indicators,
-  odds,
+  panes,
   sessions,
   cone,
   selection,
@@ -240,15 +240,16 @@ export const TradingChart = memo(function TradingChart({
   const lastIndex = candles.length - 1;
 
   const { lines: indicatorLines, signals } = useMemo(() => buildLineSpecs(candles, indicators), [candles, indicators]);
-  const lines = useMemo(() => (odds ? [...indicatorLines, odds] : indicatorLines), [indicatorLines, odds]);
+  const lines = useMemo(() => [...indicatorLines, ...panes], [indicatorLines, panes]);
 
   const futureBars = useMemo(() => {
     if (!last) return 0;
     const ends = [...(layers.cone ? cone : []).map((bands) => bands.endTime)];
     if (layers.profile && selection) ends.push(selectionEndTime(selection));
+    for (const { data } of panes) if (data.length > 0) ends.push(Number(data[data.length - 1].time) * 1000);
     if (ends.length === 0) return 0;
     return Math.max(0, Math.min(MAX_FUTURE_BARS, Math.ceil((Math.max(...ends) / 1000 - last.time) / interval) + 1));
-  }, [cone, interval, last, layers.cone, layers.profile, selection]);
+  }, [cone, interval, last, layers.cone, layers.profile, panes, selection]);
 
   // Read by chart callbacks, which outlive the render that created them.
   const latest = useRef({ chartKey, storageKey, lastIndex, onReachStart, timeOffset, viewKey: "", isDefaultView: false });
